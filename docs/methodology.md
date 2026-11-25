@@ -80,6 +80,8 @@ AI assistants generate tests quickly, and those tests often pass because their a
 5. **AI governance** — unverified AI tests.
 6. **Assumptions** — every rate, so finance can challenge inputs rather than conclusions.
 
+**Team totals.** When a `CODEOWNERS` file is found, each test's `file` is matched with GitHub's rules (last matching pattern wins; `docs/*` does not own nested files; a pattern with no owners clears ownership) and the memo gains a "By team" table. A test with several owners is counted in full in each owner's row, so the team rows can add up to more than the total; regressions are distinct fix commits per team. Tests without an owner, or without a `file` in the report (Maven Surefire writes none), land in `(unowned)`.
+
 ## 9. Known biases and how to correct them
 
 * **Under-counting value** when fixes are not labelled as fixes → adopt conventional commits or set `sources.fix_commit_pattern` (e.g. `^INC-\d+` for incident-ticket prefixes).

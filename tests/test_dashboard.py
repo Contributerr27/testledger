@@ -57,7 +57,9 @@ def test_dashboard_writes_self_contained_html(tmp_path: Path, fixtures: Path):
     assert "ledger-data" in html and "prefers-color-scheme: dark" in html
 
 
-def test_dashboard_refuses_unknown_or_missing_schema_version(tmp_path: Path, fixtures: Path):
+def test_dashboard_refuses_unknown_schema_version_but_reads_unversioned_ledgers(
+    tmp_path: Path, fixtures: Path
+):
     out = _make_out(tmp_path, fixtures, "w")
     ledger = out / "ledger.json"
     original = json.loads(ledger.read_text(encoding="utf-8"))
@@ -66,10 +68,27 @@ def test_dashboard_refuses_unknown_or_missing_schema_version(tmp_path: Path, fix
     res = CliRunner().invoke(app, ["dashboard", str(out)])
     assert res.exit_code != 0 and "schema_version" in (res.output + (res.stderr or ""))
 
+    # Ledgers from before schema_version existed have the version-1 shape.
     del original["schema_version"]
     ledger.write_text(json.dumps(original), encoding="utf-8")
     res = CliRunner().invoke(app, ["dashboard", str(out)])
-    assert res.exit_code != 0 and "schema_version" in (res.output + (res.stderr or ""))
+    assert res.exit_code == 0, res.output
+
+
+def test_dashboard_escapes_markup_and_keeps_script_json_safe(tmp_path: Path, fixtures: Path):
+    out = _make_out(tmp_path, fixtures, "w")
+    ledger = out / "ledger.json"
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    data["summary"]["org"] = "<img src=x onerror=alert(1)>"
+    data["accounts"][0]["test_id"] = "<!--<script>alert(2)</script> & more"
+    ledger.write_text(json.dumps(data), encoding="utf-8")
+    res = CliRunner().invoke(app, ["dashboard", str(out)])
+    assert res.exit_code == 0, res.output
+    html = (out / "dashboard.html").read_text(encoding="utf-8")
+    assert "<img src=x" not in html and "&lt;img src=x" in html
+    blob = re.search(r'id="ledger-data">(.*?)</script>', html, re.S).group(1)
+    assert "<" not in blob and ">" not in blob and "&" not in blob
+    assert json.loads(blob)["accounts"][0]["test_id"] == "<!--<script>alert(2)</script> & more"
 
 
 def test_dashboard_compare_shows_changes(tmp_path: Path, fixtures: Path):

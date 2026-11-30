@@ -75,10 +75,21 @@ def test_unfinished_empty_and_other_ref_pipelines_do_not_use_attempts(fixtures):
     assert [run.attempt for run in runs] == [1, 2]
 
 
+def test_manual_web_rerun_of_a_failed_push_pipeline_is_attempt_2(fixtures):
+    # Pipeline 11 is a failed `push` pipeline; 12 is a passing `web` (UI re-run) on the same SHA and ref.
+    client = GitLabClient("https://gitlab.example.org", session=Session(fixtures))
+    runs = fetch_pipelines("unused", "group/project", since=SINCE, client=client)
+    assert [(r.run_id, r.attempt) for r in runs] == [
+        ("gitlab-group_project-11-API", 1),
+        ("gitlab-group_project-12-API", 2),
+    ]
+    assert runs[0].failed > 0 and runs[1].commit_sha == runs[0].commit_sha
+
+
 def test_pipeline_without_timestamp_is_skipped(fixtures):
     client = GitLabClient("https://gitlab.example.org", session=Session(fixtures))
     runs = fetch_pipelines("unused", "group/project", since=SINCE, client=client)
-    assert all(run.run_id != "gitlab-group_project-16" for run in runs)
+    assert all("-16-" not in run.run_id for run in runs)
 
 
 def test_pagination_and_maximum():

@@ -1,8 +1,11 @@
 """GitLab pipeline test-report ingestion. Network calls accept an injected session.
 
 Only finished pipelines (``success`` / ``failed``) are ingested, newest first up to
-``max_pipelines``. A rerun is a later pipeline for the same ``(sha, ref, source)``; branch,
-merge-request, tag and schedule pipelines on one commit are never counted as reruns of each other.
+``max_pipelines``. A rerun is a later pipeline for the same ``(sha, ref, source group, job)``. The
+branch sources ``push``, ``web``, ``api`` and ``trigger`` form one group, because a pipeline re-run
+from the UI or a script has ``source="web"``/``"api"``/``"trigger"`` while the original has
+``"push"``. Merge-request, tag, schedule and other sources stay separate and are never counted as
+reruns of the branch pipelines.
 Known limitations: GitLab's job "Retry" stays inside one pipeline and the pipeline test report only
 shows the latest attempt, so those retries are not seen; tests in child/downstream pipelines are
 not followed.
@@ -23,6 +26,7 @@ log = logging.getLogger(__name__)
 
 _FINISHED = {"success", "failed"}
 
+_BRANCH_SOURCES = {"push", "web", "api", "trigger"}
 _STATUS = {
     "success": Outcome.PASSED,
     "failed": Outcome.FAILED,
@@ -123,7 +127,9 @@ def fetch_pipelines(
                 continue
             attempt = 1
             if sha:
-                key = (sha, pipeline.get("ref"), pipeline.get("source"), job)
+                source = pipeline.get("source")
+                group = "branch" if source in _BRANCH_SOURCES else source
+                key = (sha, pipeline.get("ref"), group, job)
                 attempts[key] = attempts.get(key, 0) + 1
                 attempt = attempts[key]
             runs.append(

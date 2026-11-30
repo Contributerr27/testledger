@@ -85,7 +85,7 @@ When you use the GitHub Actions or Jenkins ingesters this metadata comes from th
 | Git history | `sources.git_repo` | maintenance churn on test files; fix-commit detection for value credit |
 | GitHub Actions | `sources.github` | run history + artifacts via REST API, `run_attempt` = rerun |
 | NUnit 3 XML | `sources.junit_globs` | `TestResult.xml`; NUnit 2 exports are rejected with an explicit error; NUnit has no source path, so `file` is approximated from the class namespace (`Shop.Tests` becomes `Shop/Tests.cs`) |
-| GitLab CI | `sources.gitlab` | finished pipelines' test reports (newest `max_pipelines`); same SHA + ref + source = rerun; job retries inside one pipeline and child pipelines are not seen; supports self-hosted URLs |
+| GitLab CI | `sources.gitlab` | finished pipelines' test reports (newest `max_pipelines`); same SHA + ref + job in a later `push`/`web`/`api`/`trigger` pipeline = rerun (merge-request and scheduled pipelines are separate); job retries inside one pipeline and child pipelines are not seen; supports self-hosted URLs |
 | Jenkins | `sources.jenkins` | build history + `testReport` JSON; same SHA in consecutive builds = rerun |
 | Mutation reports | `--mutation` | PIT XML, Stryker JSON, or `{file: score}` JSON |
 
@@ -184,8 +184,7 @@ ruff check src tests
 ```
 
 ## Roadmap
-- [x] GitLab CI ingester
-- [ ] Azure DevOps ingester
+- [ ] GitLab CI and Azure DevOps ingesters
 - [ ] Code-ownership join (CODEOWNERS) so the memo is grouped by team
 - [x] Quarter-over-quarter diff (`testledger diff q3.json q4.json`)
 - [ ] Optional LLM narrative for the memo (opt-in, local or API)

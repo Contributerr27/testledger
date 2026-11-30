@@ -11,7 +11,7 @@
   "id": 12,
   "sha": "abc123",
   "ref": "main",
-  "source": "push",
+  "source": "web",
   "status": "success",
   "started_at": "2026-11-20T11:00:00Z"
  },

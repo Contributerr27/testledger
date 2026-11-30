@@ -79,7 +79,7 @@ src/testledger/
 │   ├── allure.py          allure-results/ folder → TestRun (+ one per retry round)
 │   ├── gitlog.py          git log → churn per test file, fix commits on product code
 │   ├── github_actions.py  REST client: runs → artifacts → zip → TestRun (with run_attempt)
-│   ├── gitlab.py          REST client: finished pipelines → test_report → TestRun (same sha + ref + source = rerun)
+│   ├── gitlab.py          REST client: finished pipelines → test_report → TestRun (same sha + ref + job; push/web/api/trigger pipelines = rerun)
 │   └── jenkins.py         JSON API: builds → testReport → TestRun (same SHA = rerun)
 ├── ledger/
 │   └── engine.py          Books debits/credits per test, detects flakes, credits
@@ -194,7 +194,7 @@ flowchart TD
 
 ### 6.1 Flake detection (no framework changes needed)
 
-A flake is a **same-commit, same-job fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, GitLab a later pipeline for the same SHA, ref and source, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed. Runs carry a `job` (the GitHub artifact name, the GitLab job name, the Jenkins job, or the subfolder below a local run folder), so the entries of a CI matrix are separate executions: a test that fails on Windows and passes on Linux for one commit is a genuine failure, not a flake.
+A flake is a **same-commit, same-job fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, GitLab a later push, web, api or trigger pipeline for the same SHA and ref, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed. Runs carry a `job` (the GitHub artifact name, the GitLab job name, the Jenkins job, or the subfolder below a local run folder), so the entries of a CI matrix are separate executions: a test that fails on Windows and passes on Linux for one commit is a genuine failure, not a flake.
 
 ```mermaid
 flowchart LR

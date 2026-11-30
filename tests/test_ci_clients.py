@@ -120,6 +120,7 @@ class _AZSession:
             assert params.get("queryOrder") == "queueTimeDescending"
             return _Resp(json.loads((self.fixtures / "ci/azdo_builds.json").read_text(encoding="utf-8")))
         if url.endswith("/_apis/test/runs"):
+            assert params.get("includeRunDetails") == "true"
             build_uri = params.get("buildUri", "")
             if build_uri.endswith("/101"):
                 return _Resp(
@@ -254,6 +255,34 @@ def test_azure_devops_two_publish_tasks_in_one_job_are_one_execution():
         {1: _ONE, 2: [{"automatedTestName": "B.t", "outcome": "Passed"}]},
     )
     assert len(runs) == 1 and runs[0].attempt == 1 and len(runs[0].results) == 2
+
+
+def test_azure_devops_same_named_classic_runs_in_one_build_are_each_attempt_1():
+    classic = [
+        {
+            "id": 1,
+            "name": "JUnit_TestResults_77",
+            "state": "Completed",
+            "startedDate": "2026-09-10T09:01:00Z",
+        },
+        {
+            "id": 2,
+            "name": "JUnit_TestResults_77",
+            "state": "Completed",
+            "startedDate": "2026-09-10T09:02:00Z",
+        },
+    ]
+    runs = _fetch([_az_build(77, "s1", "2026-09-10T09:00:00Z")], {"vstfs:///Build/Build/77": classic})
+    assert sorted((r.run_id, r.attempt) for r in runs) == [("azdo-77-1", 1), ("azdo-77-2", 1)]
+
+
+def test_azure_devops_results_without_any_name_are_skipped():
+    runs = _fetch(
+        [_az_build(1, "s1", "2026-09-10T09:00:00Z")],
+        {"vstfs:///Build/Build/1": [_az_run(1, "unit", 1, "2026-09-10T09:01:00Z")]},
+        {1: [{"outcome": "Failed"}, {"testCase": None, "outcome": "Failed"}, *_ONE]},
+    )
+    assert [r.test_id for r in runs[0].results] == ["A.t"]
 
 
 def test_azure_devops_other_pipeline_or_branch_on_same_sha_is_not_a_rerun():

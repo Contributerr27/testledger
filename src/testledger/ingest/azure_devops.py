@@ -15,7 +15,8 @@ retried, so the legs of a matrix are separate jobs and never reruns of each othe
 comes from ``jobReference.attempt``, falling back to ``stageReference.attempt``. A later build of
 the same pipeline definition and branch on the same SHA and job is a rerun too (attempt 2, 3, …).
 A test run without a ``pipelineReference`` (classic pipelines) is its own execution, with the
-run name as its job, and counts as attempt 1.
+run name as its job, and always counts as attempt 1 (two runs with the same default name in one
+build are not reruns of each other, so the test run id is part of their group).
 
 Authentication: a Personal Access Token read from the environment variable
 named by ``sources.azure_devops.token_env`` (default ``AZURE_DEVOPS_TOKEN``),
@@ -84,7 +85,12 @@ class AzureDevOpsClient:
         return resp.json().get("value", [])
 
     def test_runs(self, build_uri: str) -> list[dict]:
-        params: dict[str, str] = {"buildUri": build_uri, "api-version": API_VERSION}
+        # includeRunDetails=true asks for all run properties; pipelineReference is one of them.
+        params: dict[str, str] = {
+            "buildUri": build_uri,
+            "includeRunDetails": "true",
+            "api-version": API_VERSION,
+        }
         resp = self.session.get(f"{self.base}/_apis/test/runs", params=params, timeout=30)
         resp.raise_for_status()
         return resp.json().get("value", [])
@@ -114,13 +120,17 @@ def _when(iso: str | None, fallback: datetime) -> datetime:
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(UTC)
 
 
-def _result(case: dict) -> TestResult:
-    test_id = (
+def _name(case: dict) -> str:
+    return (
         case.get("automatedTestName")
         or case.get("testCaseTitle")
-        or case.get("testCase", {}).get("name")
+        or (case.get("testCase") or {}).get("name")
         or ""
     )
+
+
+def _result(case: dict) -> TestResult:
+    test_id = _name(case)
     # Unknown outcomes (None, Unspecified, InProgress, Paused, NotApplicable) earn no pass value.
     outcome = _OUTCOME.get(str(case.get("outcome", "")).upper(), Outcome.SKIPPED)
     return TestResult(
@@ -170,7 +180,8 @@ def fetch_builds(
         for tr in client.test_runs(build["uri"]):
             if tr.get("state") not in (None, "Completed"):
                 continue
-            results = [_result(c) for c in client.run_results(tr["id"])]
+            # A result with no name at all would merge unrelated tests into one account: skip it.
+            results = [_result(c) for c in client.run_results(tr["id"]) if _name(c)]
             if not results:
                 continue
             job, attempt = _job_of(tr)
@@ -178,8 +189,10 @@ def fetch_builds(
                 # Classic pipeline: no stage/job info. Each test run is its own execution and
                 # the run name stands in for the job, so runs never count as reruns of each other.
                 job, key = tr.get("name") or f"run-{tr['id']}", (build["id"], "run", tr["id"])
+                job_group: tuple = (job, tr["id"])
             else:
                 key = (build["id"], job, attempt)
+                job_group = (job,)
             started = _when(tr.get("startedDate") or tr.get("createdDate"), build_start)
             if key in executions:
                 ex = executions[key]
@@ -193,7 +206,7 @@ def fetch_builds(
                     (build.get("definition") or {}).get("id"),
                     build.get("sourceBranch"),
                     build.get("sourceVersion"),
-                    job,
+                    job_group,
                 ),
                 "run": TestRun(
                     run_id=f"azdo-{build['id']}-{tr['id']}",

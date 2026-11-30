@@ -36,6 +36,7 @@ from testledger.ingest.gitlog import default_since
 from testledger.ledger import build_ledger
 from testledger.models import TestRun
 from testledger.reports import build_reports, write_reports
+from testledger.reports.builder import LEDGER_SCHEMA_VERSION
 from testledger.reports.diff import Snapshot, compare_ledgers, diff_markdown, diff_tables
 
 app = typer.Typer(
@@ -334,6 +335,62 @@ def diff(
         if not rows:
             table.add_row("None")
         console.print(table)
+
+
+def _script_json(value: object) -> str:
+    """JSON that is safe inside a <script> element: < > & become \\u escapes, which JSON.parse reads back."""
+    return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _read_dashboard_ledger(path: Path) -> dict:
+    ledger_file = path / "ledger.json"
+    if not ledger_file.exists():
+        raise typer.BadParameter(f"{ledger_file} not found — run `testledger analyze` first.")
+    try:
+        data = json.loads(ledger_file.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise typer.BadParameter(f"Could not read {ledger_file}: {exc}") from exc
+    # Ledgers written before schema_version existed have the version-1 shape.
+    version = data.get("schema_version", LEDGER_SCHEMA_VERSION)
+    if version != LEDGER_SCHEMA_VERSION:
+        raise typer.BadParameter(
+            f"{ledger_file} has schema_version {version!r}; this dashboard only reads "
+            f"version {LEDGER_SCHEMA_VERSION}. Regenerate the ledger with this TestLedger."
+        )
+    return data
+
+
+@app.command()
+def dashboard(
+    out: Path = typer.Argument(Path("testledger-out"), help="Output folder from `analyze`"),
+    compare: Path | None = typer.Option(
+        None, "--compare", "-c", help="Older output folder; its ledger.json is compared against"
+    ),
+    filename: str = typer.Option("dashboard.html", "--filename", help="File name to write"),
+) -> None:
+    """Write a self-contained, offline dashboard.html from ledger.json."""
+    from jinja2 import Environment, PackageLoader, select_autoescape
+
+    data = _read_dashboard_ledger(out)
+    diff_json = "null"
+    if compare is not None:
+        _read_dashboard_ledger(compare)  # refuse unknown versions on both sides
+        report = compare_ledgers(Snapshot.read(compare / "ledger.json"), Snapshot.read(out / "ledger.json"))
+        diff_json = _script_json(report)
+    ledger_json = _script_json(data)
+    env = Environment(
+        loader=PackageLoader("testledger", "templates"), autoescape=select_autoescape(["html", "html.j2"])
+    )
+    html = env.get_template("dashboard.html.j2").render(
+        s=data["summary"],
+        schema_version=data.get("schema_version", LEDGER_SCHEMA_VERSION),
+        ledger_json=ledger_json,
+        diff_json=diff_json,
+        compare_from=str(compare) if compare else None,
+    )
+    target = out / filename
+    target.write_text(html, encoding="utf-8")
+    console.print(f"Wrote [bold]{target}[/bold] — open it in any browser; it works offline.")
 
 
 @app.command()

@@ -44,6 +44,9 @@ class ReportBundle:
     assumptions: dict = field(default_factory=dict)
 
 
+LEDGER_SCHEMA_VERSION = 1
+
+
 def _acc_row(a: TestAccount) -> dict:
     return {
         "test_id": a.test_id,
@@ -191,6 +194,7 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
     memo_html = env.get_template("memo.html.j2").render(**ctx, memo_md=memo_md)
 
     ledger_json = {
+        "schema_version": LEDGER_SCHEMA_VERSION,
         "summary": summary,
         "assumptions": assumptions,
         "accounts": [

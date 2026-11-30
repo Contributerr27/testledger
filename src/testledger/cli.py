@@ -78,6 +78,19 @@ def _meta_from_path(p: Path) -> tuple[str | None, int, datetime | None]:
     return sha, attempt, ts
 
 
+def _job_from_path(p: Path) -> str | None:
+    """The CI job of a local report: the folders between the run folder and the file.
+
+    reports/20260915-abc1234-attempt1/windows-py312/junit.xml is job 'windows-py312'.
+    Files directly in the run folder, or outside any run folder, have no job.
+    """
+    folders = p.parts[:-1]
+    for i in range(len(folders) - 1, -1, -1):
+        if RUN_META.search(folders[i]):
+            return "/".join(folders[i + 1 :]) or None
+    return None
+
+
 def _glob_unique(root: Path, patterns: list[str]) -> list[str]:
     """Matches for every pattern, each path once, in first-match order.
 
@@ -97,21 +110,21 @@ def _load_local_runs(cfg: Config, root: Path) -> list[TestRun]:
     for f in _glob_unique(root, cfg.sources.junit_globs):
         sha, attempt, ts = _meta_from_path(Path(f))
         try:
-            runs.append(
-                parse_junit_xml(
-                    f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
-                )
+            run = parse_junit_xml(
+                f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
             )
+            run.job = _job_from_path(Path(f))
+            runs.append(run)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]skip {f}: {exc}[/yellow]")
     for f in _glob_unique(root, cfg.sources.cucumber_globs):
         sha, attempt, ts = _meta_from_path(Path(f))
         try:
-            runs.append(
-                parse_cucumber_json(
-                    f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
-                )
+            run = parse_cucumber_json(
+                f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
             )
+            run.job = _job_from_path(Path(f))
+            runs.append(run)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]skip {f}: {exc}[/yellow]")
     for d in _glob_unique(root, cfg.sources.allure_globs):
@@ -121,11 +134,12 @@ def _load_local_runs(cfg: Config, root: Path) -> list[TestRun]:
         # _meta_from_path reads the parents of its argument, so pass a path inside the folder.
         sha, attempt, ts = _meta_from_path(folder / "_")
         try:
-            runs.extend(
-                parse_allure_results(
-                    folder, commit_sha=sha, attempt=attempt, started_at=ts, run_id=folder.parent.name
-                )
+            allure_runs = parse_allure_results(
+                folder, commit_sha=sha, attempt=attempt, started_at=ts, run_id=folder.parent.name
             )
+            for run in allure_runs:
+                run.job = _job_from_path(folder / "_")
+            runs.extend(allure_runs)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]skip {d}: {exc}[/yellow]")
     return runs

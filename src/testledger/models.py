@@ -55,6 +55,11 @@ class TestRun(BaseModel):
     commit_sha: str | None = None
     branch: str | None = None
     attempt: int = Field(default=1, description="1 = first execution; >1 means a rerun of the same SHA")
+    job: str | None = Field(
+        default=None,
+        description="CI job or matrix entry (e.g. 'test-windows-3.12'); runs of one SHA in different "
+        "jobs are separate executions, not reruns of each other",
+    )
     source: str = Field(default="junit", description="junit | cucumber | allure | github-actions | jenkins")
     results: list[TestResult] = Field(default_factory=list)
 

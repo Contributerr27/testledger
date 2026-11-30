@@ -64,6 +64,7 @@ def test_github_actions_fetch_runs_detects_attempts(fixtures: Path):
     assert len(runs) == 2
     assert {r.attempt for r in runs} == {1, 2} and all(r.commit_sha == "abc1234def" for r in runs)
     assert all(r.source == "github-actions" for r in runs)
+    assert all(r.job == "test-results" for r in runs)  # the artifact name
     assert len(runs[0].results) == 15  # 12 junit + 3 cucumber merged
 
 
@@ -97,3 +98,4 @@ def test_jenkins_fetch_builds_counts_same_sha_as_rerun(fixtures: Path):
     first, second = runs
     assert first.failed == 1 and second.failed == 0
     assert first.branch == "origin/main" and first.source == "jenkins"
+    assert first.job == second.job == "acme-main"

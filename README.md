@@ -65,6 +65,13 @@ ci-reports/
   20260915-066b939951-attempt2/TEST-results.xml      #   same SHA, attempt 2 => a rerun
   20260917-17f9d0b9e0-attempt1/cucumber.json
 ```
+If one commit is tested on several CI jobs (an OS or Python matrix), put each job's reports in a subfolder named after the job, the same name on every attempt:
+
+```
+ci-reports/
+  20260915-066b939951-attempt1/windows-py312/TEST-results.xml
+  20260915-066b939951-attempt1/linux-py312/TEST-results.xml    # same SHA, another job => not a rerun
+```
 When you use the GitHub Actions or Jenkins ingesters this metadata comes from the CI API automatically.
 
 ## Inputs supported (v1)

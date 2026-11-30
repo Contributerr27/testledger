@@ -22,7 +22,9 @@ Value model (credits)
 Flake detection
 ---------------
 A flaky failure is: failed on attempt N and passed on attempt N+1 for the
-same commit SHA. Nothing changed between the two runs, so this is unambiguous.
+same commit SHA in the same CI job. Nothing changed between the two runs, so this
+is unambiguous. Different jobs of one SHA (a CI matrix) are separate executions,
+never reruns of each other.
 Flake rate = flaky commits / commits tested (first-attempt executions); reruns
 are excluded from the denominator so they cannot dilute the signal they reveal.
 (A future rule could also flag fail→pass across adjacent commits that touched
@@ -71,17 +73,32 @@ def classify_layer(test_id: str, file: str | None, cfg: Config) -> Layer:
     return Layer.UNKNOWN
 
 
-def _detect_flakes(runs: list[TestRun]) -> dict[str, int]:
-    """Count same-SHA fail→pass transitions per test."""
-    by_sha: dict[str, list[TestRun]] = defaultdict(list)
+RunKey = tuple[str, str | None]
+"""(commit SHA, job): runs sharing one are attempts of the same execution."""
+
+
+def _attempts_by_key(runs: list[TestRun]) -> dict[RunKey, list[TestRun]]:
+    """Runs with a SHA, grouped by (SHA, job) and ordered by attempt.
+
+    Grouping by job keeps the entries of a CI matrix apart: a test that fails on
+    Windows and passes on Linux for the same commit, both on attempt 1, ran twice in
+    different environments. It was not rerun, so that is not a flake.
+    """
+    groups: dict[RunKey, list[TestRun]] = defaultdict(list)
     for r in runs:
         if r.commit_sha:
-            by_sha[r.commit_sha].append(r)
+            groups[(r.commit_sha, r.job)].append(r)
+    for group in groups.values():
+        group.sort(key=lambda r: (r.attempt, r.started_at))
+    return groups
+
+
+def _detect_flakes(runs: list[TestRun]) -> dict[str, int]:
+    """Count same-SHA, same-job fail→pass transitions per test."""
     flakes: dict[str, int] = defaultdict(int)
-    for sha_runs in by_sha.values():
-        sha_runs.sort(key=lambda r: (r.attempt, r.started_at))
+    for group in _attempts_by_key(runs).values():
         outcomes: dict[str, list[Outcome]] = defaultdict(list)
-        for r in sha_runs:
+        for r in group:
             for res in r.results:
                 outcomes[res.test_id].append(res.outcome)
         for test_id, seq in outcomes.items():
@@ -91,35 +108,29 @@ def _detect_flakes(runs: list[TestRun]) -> dict[str, int]:
     return flakes
 
 
-def _genuine_failures(
-    runs: list[TestRun], flakes_by_sha_test: set[tuple[str, str]]
-) -> dict[str, list[datetime]]:
-    """Failures on first attempt that were not later cleared by a same-SHA rerun."""
+def _genuine_failures(runs: list[TestRun], flaky: set[tuple[RunKey, str]]) -> dict[str, list[datetime]]:
+    """Failures on first attempt that were not later cleared by a rerun of the same SHA and job."""
     out: dict[str, list[datetime]] = defaultdict(list)
     for r in runs:
         if r.attempt != 1:
             continue
+        key = (r.commit_sha or "", r.job)
         for res in r.results:
-            if res.outcome.is_failure and (r.commit_sha or "", res.test_id) not in flakes_by_sha_test:
+            if res.outcome.is_failure and (key, res.test_id) not in flaky:
                 out[res.test_id].append(r.started_at)
     return out
 
 
-def _flaky_pairs(runs: list[TestRun]) -> set[tuple[str, str]]:
-    pairs: set[tuple[str, str]] = set()
-    by_sha: dict[str, list[TestRun]] = defaultdict(list)
-    for r in runs:
-        if r.commit_sha:
-            by_sha[r.commit_sha].append(r)
-    for sha, sha_runs in by_sha.items():
-        sha_runs.sort(key=lambda r: (r.attempt, r.started_at))
+def _flaky_pairs(runs: list[TestRun]) -> set[tuple[RunKey, str]]:
+    pairs: set[tuple[RunKey, str]] = set()
+    for key, group in _attempts_by_key(runs).items():
         seen_fail: set[str] = set()
-        for r in sha_runs:
+        for r in group:
             for res in r.results:
                 if res.outcome.is_failure:
                     seen_fail.add(res.test_id)
                 elif res.outcome == Outcome.PASSED and res.test_id in seen_fail:
-                    pairs.add((sha, res.test_id))
+                    pairs.add((key, res.test_id))
     return pairs
 
 
@@ -127,15 +138,15 @@ def _attribute_reruns(runs: list[TestRun]) -> dict[str, float]:
     """Rerun minutes per test, charged to the tests whose failure caused each rerun.
 
     A rerun of attempt N re-executes every test in it, but it exists because something
-    failed on attempt N-1 of the same SHA. Its minutes are split evenly between those
-    failing tests, so stable tests that only came along for the rerun pay nothing.
+    failed on attempt N-1 of the same SHA and job. Its minutes are split evenly between
+    those failing tests, so stable tests that only came along for the rerun pay nothing.
     When no cause is known (no SHA, or nothing failed on the earlier attempt), each
     test in the rerun is charged its own duration.
     """
-    failed_on: dict[tuple[str, int], set[str]] = defaultdict(set)
+    failed_on: dict[tuple[RunKey, int], set[str]] = defaultdict(set)
     for r in runs:
         if r.commit_sha:
-            failed_on[(r.commit_sha, r.attempt)].update(
+            failed_on[((r.commit_sha, r.job), r.attempt)].update(
                 res.test_id for res in r.results if res.outcome.is_failure
             )
 
@@ -144,7 +155,7 @@ def _attribute_reruns(runs: list[TestRun]) -> dict[str, float]:
         if r.attempt <= 1:
             continue
         executed = [res for res in r.results if res.outcome != Outcome.SKIPPED]
-        culprits = failed_on.get((r.commit_sha, r.attempt - 1)) if r.commit_sha else None
+        culprits = failed_on.get(((r.commit_sha, r.job), r.attempt - 1)) if r.commit_sha else None
         if culprits:
             share = sum(res.duration_s for res in executed) / 60.0 / len(culprits)
             for test_id in culprits:

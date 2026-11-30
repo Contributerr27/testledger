@@ -45,7 +45,9 @@ An optional `risk_coverage_value_usd` lets you recognise a flat "safety net" val
 
 Most flake detectors need a plugin, a retry wrapper, or a vendor SaaS. TestLedger uses the one signal every CI system already produces: **the same commit was executed more than once.** If a test failed on attempt 1 and passed on attempt 2 of the same SHA, nothing changed but the weather — that is a flake, by definition. GitHub Actions exposes `run_attempt`; Jenkins exposes the built SHA per build; for local folders you encode the SHA and attempt in the directory name.
 
-Flake rate is computed **per commit tested** (flaky commits ÷ first-attempt executions). Counting the reruns themselves in the denominator would dilute the very signal the reruns reveal: a test that fails on 4 of 10 commits is 40 % flaky, not 4 ÷ 14 = 29 %.
+Only reruns **in the same CI job** count. When one commit is tested on several jobs (an OS or Python matrix), those are separate executions in different environments: a test that fails on Windows and passes on Linux for the same commit is a genuine, platform-specific failure, not a flake. The job is the artifact name on GitHub Actions, the job on Jenkins, and the subfolder below the run folder for local reports.
+
+Flake rate is computed **per commit tested** (flaky commit-and-job runs ÷ first-attempt executions). Counting the reruns themselves in the denominator would dilute the very signal the reruns reveal: a test that fails on 4 of 10 commits is 40 % flaky, not 4 ÷ 14 = 29 %.
 
 ## 5. Verdicts
 

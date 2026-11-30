@@ -192,11 +192,11 @@ flowchart TD
 
 ### 6.1 Flake detection (no framework changes needed)
 
-A flake is a **same-commit fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed.
+A flake is a **same-commit, same-job fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed. Runs carry a `job` (the GitHub artifact name, the Jenkins job, or the subfolder below a local run folder), so the entries of a CI matrix are separate executions: a test that fails on Windows and passes on Linux for one commit is a genuine failure, not a flake.
 
 ```mermaid
 flowchart LR
-  A[Group runs by commit_sha] --> B[Sort by attempt, then time]
+  A[Group runs by commit_sha and job] --> B[Sort by attempt, then time]
   B --> C[For each test: sequence of outcomes]
   C --> D{fail followed by pass<br/>within same SHA?}
   D -- yes --> E[flake += 1<br/>mark sha,test as flaky pair]

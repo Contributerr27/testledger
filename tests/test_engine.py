@@ -89,6 +89,48 @@ def test_rerun_with_no_failure_before_it_charges_each_test_its_own_time(cfg):
         )
 
 
+def _matrix_history(failing_job_on_sha2: str) -> list:
+    """Six commits, each tested on a windows and a linux job; one commit fails on one job."""
+    runs = []
+    for i in range(1, 7):
+        for job in ("windows", "linux"):
+            outcome = F if (i == 2 and job == failing_job_on_sha2) else P
+            runs.append(make_run(f"{job}{i}", f"sha{i}", 1, 10 - i, {UNIT: outcome}, job=job))
+    return runs
+
+
+@pytest.mark.parametrize("failing_job", ["windows", "linux"])
+def test_matrix_jobs_of_one_sha_are_not_reruns(cfg, failing_job):
+    # A genuine failure on one OS for sha2 must not be cleared by the other OS passing.
+    fixes = [FixCommit(sha="f1", timestamp=NOW - timedelta(days=7), message="fix: path handling")]
+    ledger = build_ledger(_matrix_history(failing_job), cfg, fixes=fixes, now=NOW)
+    acc = ledger.accounts[UNIT]
+    assert acc.rerun_passes == 0 and acc.flake_rate == 0
+    assert acc.regressions_caught == 1
+    assert _cost(acc, EntryKind.RERUN_COMPUTE) == 0
+
+
+def test_rerun_within_one_matrix_job_is_still_a_flake(cfg):
+    runs = _matrix_history("windows") + [make_run("windows2b", "sha2", 2, 8, {UNIT: P}, job="windows")]
+    ledger = build_ledger(runs, cfg, now=NOW)
+    acc = ledger.accounts[UNIT]
+    assert acc.rerun_passes == 1
+    assert acc.flake_rate == pytest.approx(1 / 12, abs=1e-3)  # 1 flaky job run of 12 tested
+    assert acc.regressions_caught == 0
+
+
+def test_rerun_of_one_matrix_job_is_charged_to_failures_in_that_job(cfg):
+    # windows fails UI and reruns; linux fails UNIT and is not rerun. Only UI caused the rerun.
+    runs = [
+        make_run("w1", "sha1", 1, 5, {UI: F, UNIT: P}, duration=60, job="windows"),
+        make_run("l1", "sha1", 1, 5, {UI: P, UNIT: F}, duration=60, job="linux"),
+        make_run("w1b", "sha1", 2, 5, {UI: P, UNIT: P}, duration=60, job="windows"),
+    ]
+    ledger = build_ledger(runs, cfg, now=NOW)
+    assert _cost(ledger.accounts[UI], EntryKind.RERUN_COMPUTE) == pytest.approx(2 * cfg.rates.ci_minute_usd)
+    assert _cost(ledger.accounts[UNIT], EntryKind.RERUN_COMPUTE) == 0
+
+
 def test_genuine_failure_followed_by_fix_commit_is_credited(cfg):
     runs = [make_run("r1", "sha1", 1, 20, {UNIT: F})] + [
         make_run(f"r{i}", f"sha{i}", 1, i, {UNIT: P}) for i in range(2, 8)

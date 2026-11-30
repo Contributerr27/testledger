@@ -10,7 +10,7 @@ from pathlib import Path
 from conftest import NOW, make_run
 from typer.testing import CliRunner
 
-from testledger.cli import _meta_from_path, app
+from testledger.cli import _job_from_path, _load_local_runs, _meta_from_path, app
 from testledger.config import Config
 from testledger.ledger import build_ledger
 from testledger.models import FixCommit, Outcome
@@ -84,6 +84,25 @@ def test_meta_from_path_conventions():
     sha, attempt, ts = _meta_from_path(Path("ci/2026-09-15-abc1234-a1/junit.xml"))
     assert sha == "abc1234" and attempt == 1 and ts.day == 15
     assert _meta_from_path(Path("surefire-reports/TEST-x.xml")) == (None, 1, None)
+
+
+def test_job_from_path_is_the_folder_below_the_run_folder():
+    assert _job_from_path(Path("ci/20260915-abc1234-attempt1/windows-py312/junit.xml")) == "windows-py312"
+    assert _job_from_path(Path("ci/20260915-abc1234-attempt2/linux/target/TEST-x.xml")) == "linux/target"
+    assert _job_from_path(Path("ci/20260915-abc1234-attempt1/junit.xml")) is None
+    assert _job_from_path(Path("surefire-reports/TEST-x.xml")) is None
+
+
+def test_matrix_folders_of_one_sha_are_not_reruns(tmp_path: Path, fixtures: Path):
+    # The same SHA tested on two matrix jobs, attempt 1 each: no rerun, no flake.
+    xml = (fixtures / "junit/surefire.xml").read_text(encoding="utf-8")
+    for job in ("windows", "linux"):
+        d = tmp_path / "20260915-abc1234-attempt1" / job
+        d.mkdir(parents=True)
+        (d / "TEST-results.xml").write_text(xml, encoding="utf-8")
+    runs = _load_local_runs(Config(), tmp_path)
+    assert sorted(r.job or "" for r in runs) == ["linux", "windows"]
+    assert all(r.attempt == 1 and r.commit_sha == "abc1234" for r in runs)
 
 
 def test_cli_end_to_end(tmp_path: Path, fixtures: Path):

@@ -14,6 +14,8 @@ Two providers, both speaking the OpenAI chat-completions shape:
 from __future__ import annotations
 
 import os
+import warnings
+from urllib.parse import urlparse
 
 from testledger.config import Narrative
 from testledger.narrative.generate import NarrativeError
@@ -47,6 +49,13 @@ def chat_completion(system: str, prompt: str, settings: Narrative) -> str:
         headers = {"Content-Type": "application/json"}
         api_key = os.environ.get(settings.api_key_env)
         if api_key:
+            parsed = urlparse(settings.endpoint)
+            if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+                warnings.warn(
+                    f"narrative.endpoint {settings.endpoint!r} is plain http and not local: "
+                    "the API key is sent unencrypted. Use https.",
+                    stacklevel=2,
+                )
             headers["Authorization"] = f"Bearer {api_key}"
         resp = requests.post(
             f"{settings.endpoint.rstrip('/')}/chat/completions",

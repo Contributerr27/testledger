@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -77,8 +77,9 @@ class LayerRules(BaseModel):
 class Narrative(BaseModel):
     """Optional LLM-written memo paragraph. Used only with `analyze --narrative`."""
 
-    provider: str = Field(
-        default="ollama", description="'ollama' (any OpenAI-compatible endpoint) or 'openai'"
+    provider: Literal["ollama", "openai-compatible", "openai"] = Field(
+        default="ollama",
+        description="'ollama' or 'openai-compatible' (any OpenAI-compatible endpoint, same client) or 'openai'",
     )
     model: str = Field(default="llama3.1", description="Model name, echoed on the memo")
     endpoint: str = Field(

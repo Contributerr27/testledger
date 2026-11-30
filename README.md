@@ -180,7 +180,7 @@ ruff check src tests
 - [ ] GitLab CI and Azure DevOps ingesters
 - [ ] Code-ownership join (CODEOWNERS) so the memo is grouped by team
 - [x] Quarter-over-quarter diff (`testledger diff q3.json q4.json`)
-- [x] Optional LLM narrative for the memo (opt-in via `analyze --narrative`, local or hosted API)
+- [ ] Optional LLM narrative for the memo (opt-in, local or API)
 - [ ] Web dashboard reading `ledger.json`
 
 ## License

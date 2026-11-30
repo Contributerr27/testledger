@@ -30,8 +30,8 @@
 <h1>Quality Investment Memo — {{ s.org }}</h1>
 <div class="meta">Last {{ s.window_days }} days · generated {{ s.generated_at }} · {{ s.runs_analysed }} CI runs · {{ s.tests }} tests on the books</div>
 {% if narrative %}
-<div class="ai-note"><span class="tag">AI-generated summary · model: {{ narrative_model }}</span><br>
-{{ narrative }}<br>
+<div class="ai-note"><span class="tag">AI-generated summary · model: {{ narrative_model | e }}</span><br>
+{{ narrative | e }}<br>
 <span class="tag">Written by an AI model from the figures in this memo; it only restates them.</span></div>
 {% endif %}
 

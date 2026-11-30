@@ -10,10 +10,12 @@ TestLedger books every test as an account over a rolling window (default 90 days
 
 | Cost | Why it is real | Source of the number |
 |---|---|---|
-| **CI compute** | Every execution burns runner minutes | duration in the result file × your per-minute rate |
-| **Rerun compute** | A red build is re-run; the whole job pays again | executions on attempt > 1 |
+| **CI compute** | Every execution burns runner minutes | first-attempt duration in the result file × your per-minute rate |
+| **Rerun compute** | A red build is re-run; the whole job pays again | all minutes of each rerun (attempt > 1), charged to the tests that failed on the attempt before it and split evenly between them |
 | **Triage time** | The largest hidden cost. An engineer opens the failure, reads logs, decides "probably flaky", re-runs | flaky false alarms × minutes per false alarm × fully-loaded hourly rate |
 | **Maintenance** | Brittle tests are edited every time the product moves | lines *modified* in existing test files in the window (git; creating a new test is authoring, not maintenance), × minutes per line × hourly rate. Test files are those matching `sources.test_path_patterns` |
+
+Each execution is booked once. A rerun's minutes are not charged to the stable tests that only came along for it: the tests whose failure made someone press "re-run" pay for the whole job. If nothing failed on the earlier attempt (a manual rerun) or the run has no commit SHA, each test in the rerun is charged its own time.
 
 Industrial studies put flake rates at 4–16 % of tests and show that teams shift effort from investigation to blind reruns precisely because triage is expensive; TestLedger makes that cost visible per test.
 

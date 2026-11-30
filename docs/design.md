@@ -225,8 +225,8 @@ Design choices:
 
 | Kind | Side | Formula |
 |---|---|---|
-| `ci_compute` | debit | Σ duration (min) × `ci_minute_usd` |
-| `rerun_compute` | debit | executions on attempt > 1 × avg duration (min) × `ci_minute_usd` |
+| `ci_compute` | debit | Σ first-attempt duration (min) × `ci_minute_usd` |
+| `rerun_compute` | debit | Σ minutes of each rerun (attempt N > 1) ÷ tests that failed on attempt N − 1 of the same SHA × `ci_minute_usd`, charged to those tests; with no such failure, each test's own rerun time |
 | `triage_time` | debit | flakes × `triage_minutes_per_false_alarm` / 60 × `engineer_hourly_usd` |
 | `maintenance` | debit | (lines changed in test file ÷ tests sharing the file) × `maintenance_minutes_per_line` / 60 × `engineer_hourly_usd` |
 | `regression_caught` | credit | regressions_caught × `regression_value_usd` |

@@ -31,6 +31,64 @@ def test_same_sha_rerun_is_flake_and_books_triage(cfg):
     assert ledger.accounts[UNIT].rerun_passes == 0
 
 
+def _cost(acc, kind):
+    return sum(e.amount_usd for e in acc.entries if e.kind == kind)
+
+
+def test_rerun_minutes_are_booked_once(cfg):
+    # 4 tests x 60 s on attempt 1, rerun of the whole job on attempt 2: 8 CI minutes in all.
+    tests = {UI: F, UNIT: P, "t.a": P, "t.b": P}
+    runs = [
+        make_run("r1", "sha1", 1, 5, tests, duration=60),
+        make_run("r1b", "sha1", 2, 5, dict.fromkeys(tests, P), duration=60),
+    ]
+    ledger = build_ledger(runs, cfg, now=NOW)
+    compute = sum(
+        _cost(a, EntryKind.CI_COMPUTE) + _cost(a, EntryKind.RERUN_COMPUTE) for a in ledger.accounts.values()
+    )
+    assert compute == pytest.approx(8 * cfg.rates.ci_minute_usd)
+
+
+def test_rerun_is_charged_to_the_test_that_caused_it(cfg):
+    tests = {UI: F, UNIT: P, "t.a": P, "t.b": P}
+    runs = [
+        make_run("r1", "sha1", 1, 5, tests, duration=60),
+        make_run("r1b", "sha1", 2, 5, dict.fromkeys(tests, P), duration=60),
+    ]
+    ledger = build_ledger(runs, cfg, now=NOW)
+    # The flaky test pays for the whole 4-minute rerun; the stable ones only came along.
+    assert _cost(ledger.accounts[UI], EntryKind.RERUN_COMPUTE) == pytest.approx(4 * cfg.rates.ci_minute_usd)
+    for stable in (UNIT, "t.a", "t.b"):
+        assert _cost(ledger.accounts[stable], EntryKind.RERUN_COMPUTE) == 0
+        assert _cost(ledger.accounts[stable], EntryKind.CI_COMPUTE) == pytest.approx(cfg.rates.ci_minute_usd)
+
+
+def test_rerun_cost_is_split_between_tests_that_failed(cfg):
+    tests = {UI: F, UNIT: F, "t.a": P, "t.b": P}
+    runs = [
+        make_run("r1", "sha1", 1, 5, tests, duration=60),
+        make_run("r1b", "sha1", 2, 5, dict.fromkeys(tests, P), duration=60),
+    ]
+    ledger = build_ledger(runs, cfg, now=NOW)
+    for culprit in (UI, UNIT):
+        assert _cost(ledger.accounts[culprit], EntryKind.RERUN_COMPUTE) == pytest.approx(
+            2 * cfg.rates.ci_minute_usd
+        )
+
+
+def test_rerun_with_no_failure_before_it_charges_each_test_its_own_time(cfg):
+    # A manual rerun: nothing failed on attempt 1, so no test caused it.
+    runs = [
+        make_run("r1", "sha1", 1, 5, {UI: P, UNIT: P}, duration=60),
+        make_run("r1b", "sha1", 2, 5, {UI: P, UNIT: P}, duration=60),
+    ]
+    ledger = build_ledger(runs, cfg, now=NOW)
+    for test_id in (UI, UNIT):
+        assert _cost(ledger.accounts[test_id], EntryKind.RERUN_COMPUTE) == pytest.approx(
+            cfg.rates.ci_minute_usd
+        )
+
+
 def test_genuine_failure_followed_by_fix_commit_is_credited(cfg):
     runs = [make_run("r1", "sha1", 1, 20, {UNIT: F})] + [
         make_run(f"r{i}", f"sha{i}", 1, i, {UNIT: P}) for i in range(2, 8)

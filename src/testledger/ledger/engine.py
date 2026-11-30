@@ -2,8 +2,10 @@
 
 Cost model (debits), per test over the analysis window
 ------------------------------------------------------
-* **CI compute**      = Σ duration × ci_minute_usd  (every execution)
-* **Rerun compute**   = executions on attempt > 1 × duration × ci_minute_usd
+* **CI compute**      = Σ first-attempt duration × ci_minute_usd
+* **Rerun compute**   = the minutes of every rerun (attempt > 1) × ci_minute_usd, charged to the
+                        tests that failed on the previous attempt of the same SHA and split evenly
+                        between them; a rerun with no known cause charges each test its own time
 * **Triage time**     = flaky failures × triage_minutes × engineer_hourly / 60
 * **Maintenance**     = lines changed in the test's file × maintenance_minutes_per_line × engineer_hourly / 60
                         (apportioned across tests sharing the file)
@@ -121,6 +123,38 @@ def _flaky_pairs(runs: list[TestRun]) -> set[tuple[str, str]]:
     return pairs
 
 
+def _attribute_reruns(runs: list[TestRun]) -> dict[str, float]:
+    """Rerun minutes per test, charged to the tests whose failure caused each rerun.
+
+    A rerun of attempt N re-executes every test in it, but it exists because something
+    failed on attempt N-1 of the same SHA. Its minutes are split evenly between those
+    failing tests, so stable tests that only came along for the rerun pay nothing.
+    When no cause is known (no SHA, or nothing failed on the earlier attempt), each
+    test in the rerun is charged its own duration.
+    """
+    failed_on: dict[tuple[str, int], set[str]] = defaultdict(set)
+    for r in runs:
+        if r.commit_sha:
+            failed_on[(r.commit_sha, r.attempt)].update(
+                res.test_id for res in r.results if res.outcome.is_failure
+            )
+
+    minutes: dict[str, float] = defaultdict(float)
+    for r in runs:
+        if r.attempt <= 1:
+            continue
+        executed = [res for res in r.results if res.outcome != Outcome.SKIPPED]
+        culprits = failed_on.get((r.commit_sha, r.attempt - 1)) if r.commit_sha else None
+        if culprits:
+            share = sum(res.duration_s for res in executed) / 60.0 / len(culprits)
+            for test_id in culprits:
+                minutes[test_id] += share
+        else:
+            for res in executed:
+                minutes[res.test_id] += res.duration_s / 60.0
+    return minutes
+
+
 def _credit_regressions(
     failures: dict[str, list[datetime]], fixes: list[FixCommit], window: timedelta
 ) -> dict[str, int]:
@@ -160,6 +194,7 @@ def build_ledger(
 
     accounts: dict[str, TestAccount] = {}
     durations: dict[str, list[float]] = defaultdict(list)
+    first_attempt_s: dict[str, float] = defaultdict(float)
     rerun_execs: dict[str, int] = defaultdict(int)
     file_members: dict[str, set[str]] = defaultdict(set)
 
@@ -183,10 +218,13 @@ def build_ledger(
             durations[res.test_id].append(res.duration_s)
             if r.attempt > 1:
                 rerun_execs[res.test_id] += 1
+            else:
+                first_attempt_s[res.test_id] += res.duration_s
             if res.file:
                 file_members[res.file].add(res.test_id)
 
     flakes = _detect_flakes(runs)
+    rerun_minutes_by_test = _attribute_reruns(runs)
     flaky_pairs = _flaky_pairs(runs)
     genuine = _genuine_failures(runs, flaky_pairs)
     credited = _credit_regressions(genuine, fixes, timedelta(days=cfg.thresholds.fix_window_days))
@@ -201,26 +239,27 @@ def build_ledger(
         acc.flake_rate = round(acc.rerun_passes / first_attempts, 3) if first_attempts > 0 else 0.0
         acc.regressions_caught = credited.get(test_id, 0)
 
-        total_minutes = sum(d) / 60.0
-        if total_minutes:
+        # Reruns are booked once, as rerun compute charged to the tests that caused them.
+        first_minutes = first_attempt_s.get(test_id, 0.0) / 60.0
+        if first_minutes:
             acc.entries.append(
                 LedgerEntry(
                     test_id=test_id,
                     kind=EntryKind.CI_COMPUTE,
-                    amount_usd=round(total_minutes * rates.ci_minute_usd, 4),
-                    quantity=round(total_minutes, 2),
+                    amount_usd=round(first_minutes * rates.ci_minute_usd, 4),
+                    quantity=round(first_minutes, 2),
                     unit="ci-minutes",
                 )
             )
-        if rerun_execs.get(test_id):
-            rerun_minutes = rerun_execs[test_id] * acc.avg_duration_s / 60.0
+        rerun_minutes = rerun_minutes_by_test.get(test_id, 0.0)
+        if rerun_minutes:
             acc.entries.append(
                 LedgerEntry(
                     test_id=test_id,
                     kind=EntryKind.RERUN_COMPUTE,
                     amount_usd=round(rerun_minutes * rates.ci_minute_usd, 4),
-                    quantity=rerun_execs[test_id],
-                    unit="rerun-executions",
+                    quantity=round(rerun_minutes, 2),
+                    unit="ci-minutes",
                 )
             )
         if acc.rerun_passes:

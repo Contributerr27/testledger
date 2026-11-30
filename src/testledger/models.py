@@ -142,7 +142,11 @@ class TestAccount(BaseModel):
     )
     flake_rate: float = 0.0
     avg_duration_s: float = 0.0
-    regressions_caught: int = 0
+    regressions_caught: int = Field(default=0, description="fix commits this test is credited for")
+    credited_fixes: list[str] = Field(
+        default_factory=list,
+        description="SHAs of those fix commits; a fix shared with other tests splits its value",
+    )
     churn_commits: int = 0
     churn_lines: int = 0
     entries: list[LedgerEntry] = Field(default_factory=list)

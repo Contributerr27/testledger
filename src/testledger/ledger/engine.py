@@ -15,7 +15,8 @@ Value model (credits)
 * **Regression caught** = a genuine failure (failed on first attempt, and was
   NOT subsequently passed on a rerun of the same SHA) that was followed within
   ``thresholds.fix_window_days`` by a product-code commit matching the fix pattern.
-  Each such event is worth ``regression_value_usd``.
+  Each fix commit is worth ``regression_value_usd`` once, split evenly between the
+  tests credited for it.
 * **Risk coverage**     = optional flat value per stable test (default 0) for
   organisations that want to recognise a "safety net" value.
 
@@ -42,7 +43,7 @@ HOLD        everything else, including insufficient data
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from statistics import median
 
@@ -168,21 +169,25 @@ def _attribute_reruns(runs: list[TestRun]) -> dict[str, float]:
 
 def _credit_regressions(
     failures: dict[str, list[datetime]], fixes: list[FixCommit], window: timedelta
-) -> dict[str, int]:
-    """A genuine failure followed by a fix commit within ``window`` counts once per fix."""
-    credited: dict[str, int] = defaultdict(int)
-    fix_times = sorted(f.timestamp.astimezone(UTC) for f in fixes)
+) -> dict[str, list[str]]:
+    """The fix commits (SHAs) each test is credited for.
+
+    A genuine failure is matched to the earliest fix commit within ``window`` after it
+    that this test has not already used, so one fix credits a test at most once. Several
+    tests can be credited for the same fix; the engine splits that fix's value between them.
+    """
+    credited: dict[str, list[str]] = defaultdict(list)
+    ordered = sorted(fixes, key=lambda f: f.timestamp.astimezone(UTC))
     for test_id, times in failures.items():
-        used: set[datetime] = set()
-        for t in times:
-            t = t.astimezone(UTC)
-            for ft in fix_times:
-                if ft in used:
+        used: set[str] = set()
+        for t in sorted(x.astimezone(UTC) for x in times):
+            for fix in ordered:
+                ft = fix.timestamp.astimezone(UTC)
+                if fix.sha in used or not t <= ft <= t + window:
                     continue
-                if t <= ft <= t + window:
-                    credited[test_id] += 1
-                    used.add(ft)
-                    break
+                credited[test_id].append(fix.sha)
+                used.add(fix.sha)
+                break
     return credited
 
 
@@ -239,6 +244,9 @@ def build_ledger(
     flaky_pairs = _flaky_pairs(runs)
     genuine = _genuine_failures(runs, flaky_pairs)
     credited = _credit_regressions(genuine, fixes, timedelta(days=cfg.thresholds.fix_window_days))
+    # One fix commit is one defect kept out of production, worth regression_value_usd once
+    # in total however many tests failed before it.
+    tests_per_fix = Counter(sha for shas in credited.values() for sha in shas)
 
     for test_id, acc in accounts.items():
         d = durations.get(test_id, [])
@@ -248,7 +256,8 @@ def build_ledger(
         # counting reruns in the denominator would dilute the very signal reruns reveal.
         first_attempts = acc.executions - rerun_execs.get(test_id, 0)
         acc.flake_rate = round(acc.rerun_passes / first_attempts, 3) if first_attempts > 0 else 0.0
-        acc.regressions_caught = credited.get(test_id, 0)
+        acc.credited_fixes = credited.get(test_id, [])
+        acc.regressions_caught = len(acc.credited_fixes)
 
         # Reruns are booked once, as rerun compute charged to the tests that caused them.
         first_minutes = first_attempt_s.get(test_id, 0.0) / 60.0
@@ -300,14 +309,21 @@ def build_ledger(
                         unit="lines-changed",
                     )
                 )
-        if acc.regressions_caught:
+        if acc.credited_fixes:
+            share = sum(1 / tests_per_fix[sha] for sha in acc.credited_fixes)
             acc.entries.append(
                 LedgerEntry(
                     test_id=test_id,
                     kind=EntryKind.REGRESSION_CAUGHT,
-                    amount_usd=round(acc.regressions_caught * rates.regression_value_usd, 2),
-                    quantity=acc.regressions_caught,
+                    amount_usd=round(share * rates.regression_value_usd, 2),
+                    quantity=round(share, 4),
                     unit="regressions",
+                    note="; ".join(
+                        f"fix {sha[:10]} shared by {tests_per_fix[sha]} tests"
+                        if tests_per_fix[sha] > 1
+                        else f"fix {sha[:10]}"
+                        for sha in acc.credited_fixes
+                    ),
                 )
             )
         if rates.risk_coverage_value_usd and acc.flake_rate < th.fix_flake_rate:

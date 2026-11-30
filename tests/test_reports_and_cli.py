@@ -7,6 +7,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from conftest import NOW, make_run
 from typer.testing import CliRunner
 
@@ -56,6 +57,19 @@ def test_reports_render_and_write(tmp_path: Path, cfg: Config):
     } <= set(written)
     data = json.loads((tmp_path / "ledger.json").read_text(encoding="utf-8"))
     assert len(data["accounts"]) == 2 and all("entries" in a for a in data["accounts"])
+
+
+def test_report_totals_count_each_fix_commit_once(cfg: Config):
+    # One bad commit breaks a unit and a UI test; a single fix follows.
+    unit, ui = "com.acme.unit.CalcTest.adds", "com.acme.ui.CheckoutSeleniumTest.full_flow"
+    runs = [make_run("r1", "sha1", 1, 20, {unit: F, ui: F})]
+    runs += [make_run(f"r{i}", f"sha{i}", 1, 20 - i, {unit: P, ui: P}) for i in range(2, 8)]
+    fixes = [FixCommit(sha="f", timestamp=NOW - timedelta(days=19), message="fix: calc")]
+    bundle = build_reports(build_ledger(runs, cfg, fixes=fixes, now=NOW), cfg)
+    assert bundle.summary["regressions_caught"] == 1
+    assert bundle.summary["total_value_usd"] == pytest.approx(cfg.rates.regression_value_usd)
+    by_layer = bundle.balance_sheet["by_layer"]
+    assert by_layer["unit"]["regressions"] == by_layer["ui"]["regressions"] == 1
 
 
 def test_html_memo_escapes_report_data(cfg: Config):

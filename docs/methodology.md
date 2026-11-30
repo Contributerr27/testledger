@@ -37,7 +37,7 @@ A test earns its keep when it **fails on a real defect before production**. Test
 1. the test failed on the **first attempt** of a commit and the failure was **not** cleared by re-running the same commit (so it is not a flake), and
 2. within **`thresholds.fix_window_days`** (default **3 days**) a **product-code** commit landed whose subject reads like a fix.
 
-Each such event is worth `regression_value_usd` — your organisation's cost of an escaped defect (debug time, hotfix, customer impact, incident). The default $2,000 is deliberately conservative; many organisations use $5–50k for customer-facing systems.
+Each fix commit is worth `regression_value_usd` — your organisation's cost of an escaped defect (debug time, hotfix, customer impact, incident). When several tests failed before the same fix, they all caught it, but it is still one defect: its value is split evenly between them. A bad commit that breaks 40 tests and is fixed once is worth $2,000, $50 per test, not $80,000. The default $2,000 is deliberately conservative; many organisations use $5–50k for customer-facing systems.
 
 An optional `risk_coverage_value_usd` lets you recognise a flat "safety net" value for every stable test. It defaults to 0 so the memo stays evidence-based; turn it on if you want to reflect option value.
 
@@ -82,7 +82,7 @@ AI assistants generate tests quickly, and those tests often pass because their a
 ## 9. Known biases and how to correct them
 
 * **Under-counting value** when fixes are not labelled as fixes → adopt conventional commits or set `sources.fix_commit_pattern` (e.g. `^INC-\d+` for incident-ticket prefixes).
-* **Over-counting value** when a fix commit coincides with an unrelated genuine failure → the fix window (`thresholds.fix_window_days`) and one-fix-per-test rule limit this; use `ledger.json` to audit.
+* **Over-counting value** when a fix commit coincides with an unrelated genuine failure → the fix window (`thresholds.fix_window_days`), the one-fix-per-test rule and splitting each fix's value between the tests credited for it limit this; each `regression_caught` entry in `ledger.json` names its fix commits, for auditing.
 * **Shared files** spread maintenance cost evenly across the tests in them → split files by behaviour if you want precision.
 * **No history** (shallow clone) → churn and fixes are empty; use `fetch-depth: 0`.
 

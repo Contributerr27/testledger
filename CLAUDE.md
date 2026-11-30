@@ -35,8 +35,8 @@ Pipeline: **ingest → `list[TestRun]` + churn/fix commits + AI scan → ledger 
 - `cli.py` — orchestrates. For local report folders, rerun metadata comes from the directory name `<YYYYMMDD>[THHMM]-<sha>-attempt<N>` (`_meta_from_path`); without it there is no rerun/flake detection.
 - `aitest/detector.py` — flags AI-generated tests (provenance markers, assertion density) and joins mutation scores (PIT XML, Stryker JSON, or `{file: score}`) by `FooTest ↔ Foo`.
 - `ledger/engine.py` — the core logic (`build_ledger`, `_assign_verdicts`):
-  - **Flake** = same-SHA fail→pass across attempts. This is the only flake signal.
-  - **Regression credit** = attempt-1 failure not in a flaky (sha,test) pair, followed within `FIX_WINDOW` (3 days, module constant) by a product-code commit whose subject matches the fix pattern. A fix commit is consumed once per test.
+  - **Flake** = same-SHA, same-job (`TestRun.job`) fail→pass across attempts. This is the only flake signal; jobs of a CI matrix are separate executions.
+  - **Regression credit** = attempt-1 failure not in a flaky (sha,test) pair, followed within `thresholds.fix_window_days` (default 3) by a product-code commit whose subject matches `sources.fix_commit_pattern`. A fix commit is consumed once per test, and its `regression_value_usd` is split evenly between the tests credited for it; summary counts are distinct fix commits.
   - Layer classification via substring rules; UI is checked first.
   - Verdict decision tree is documented in `docs/design.md` §6.4.
 - `reports/builder.py` — `build_reports` → `ReportBundle` → `write_reports` emits `memo.md/html` (Jinja templates in `templates/`), `balance_sheet.json`, `income_statement.json`, `writeoffs.json`, `ai_liabilities.json`, `ledger.json`, `summary.json`.

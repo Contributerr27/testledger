@@ -174,6 +174,57 @@ def test_fix_window_must_be_positive(days):
         Config.model_validate({"thresholds": {"fix_window_days": days}})
 
 
+def _broken_then_fixed(n_tests: int) -> list:
+    """One bad commit breaks n tests, then five green commits."""
+    tests = [f"com.acme.unit.T{i}Test.case" for i in range(n_tests)]
+    runs = [make_run("bad", "sha1", 1, 20, dict.fromkeys(tests, F))]
+    runs += [make_run(f"r{i}", f"sha{i}", 1, 20 - i, dict.fromkeys(tests, P)) for i in range(2, 7)]
+    return runs
+
+
+def test_one_fix_commit_is_worth_one_regression_in_total(cfg):
+    fixes = [FixCommit(sha="f1", timestamp=NOW - timedelta(days=19), message="fix: pricing")]
+    ledger = build_ledger(_broken_then_fixed(40), cfg, fixes=fixes, now=NOW)
+    accounts = list(ledger.accounts.values())
+    # Every test still records that it caught the regression...
+    assert all(a.regressions_caught == 1 and a.credited_fixes == ["f1"] for a in accounts)
+    # ...but the defect is worth regression_value_usd once, split 40 ways.
+    assert ledger.total_value == pytest.approx(cfg.rates.regression_value_usd)
+    assert all(a.total_value == pytest.approx(cfg.rates.regression_value_usd / 40) for a in accounts)
+    entry = next(e for e in accounts[0].entries if e.kind == EntryKind.REGRESSION_CAUGHT)
+    assert entry.quantity == pytest.approx(1 / 40) and entry.note == "fix f1 shared by 40 tests"
+
+
+def test_shared_and_solo_fixes_are_valued_separately(cfg):
+    # A and B both fail before fix f1; later only A fails before fix f2.
+    a, b = "com.acme.unit.ATest.case", "com.acme.unit.BTest.case"
+    runs = [make_run("r1", "sha1", 1, 20, {a: F, b: F}), make_run("r2", "sha2", 1, 10, {a: F, b: P})]
+    runs += [make_run(f"r{i}", f"sha{i}", 1, 10 - i, {a: P, b: P}) for i in range(3, 7)]
+    fixes = [
+        FixCommit(sha="f1", timestamp=NOW - timedelta(days=19), message="fix: one"),
+        FixCommit(sha="f2", timestamp=NOW - timedelta(days=9), message="fix: two"),
+    ]
+    ledger = build_ledger(runs, cfg, fixes=fixes, now=NOW)
+    value = cfg.rates.regression_value_usd
+    assert ledger.accounts[a].regressions_caught == 2
+    assert ledger.accounts[a].total_value == pytest.approx(1.5 * value)
+    assert ledger.accounts[b].regressions_caught == 1
+    assert ledger.accounts[b].total_value == pytest.approx(0.5 * value)
+    assert ledger.total_value == pytest.approx(2 * value)
+
+
+def test_two_fix_commits_at_the_same_time_both_count(cfg):
+    # Two failures of one test, two fixes with the same timestamp (e.g. a rebase-merge).
+    runs = [make_run("r1", "sha1", 1, 20, {UNIT: F}), make_run("r2", "sha2", 1, 20, {UNIT: F})]
+    runs += [make_run(f"r{i}", f"sha{i}", 1, 19 - i, {UNIT: P}) for i in range(3, 8)]
+    when = NOW - timedelta(days=19)
+    fixes = [
+        FixCommit(sha="f1", timestamp=when, message="fix: one"),
+        FixCommit(sha="f2", timestamp=when, message="fix: two"),
+    ]
+    assert build_ledger(runs, cfg, fixes=fixes, now=NOW).accounts[UNIT].regressions_caught == 2
+
+
 def test_flaky_failure_is_not_credited_even_with_nearby_fix(cfg):
     runs = [
         make_run("r1", "sha1", 1, 20, {UNIT: F}),

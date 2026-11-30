@@ -77,14 +77,18 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
     by_suite: dict[str, dict] = defaultdict(
         lambda: {"tests": 0, "cost_usd": 0.0, "value_usd": 0.0, "regressions": 0}
     )
+    # Regressions are distinct fix commits: one fix caught by 40 tests is one regression.
+    fixes_by_bucket: dict[tuple[str, str], set[str]] = defaultdict(set)
     by_kind: dict[str, float] = defaultdict(float)
     verdict_counts: dict[str, int] = defaultdict(int)
     for a in accounts:
-        for bucket in (by_layer[a.layer.value], by_suite[a.suite or "(no suite)"]):
+        layer, suite = a.layer.value, a.suite or "(no suite)"
+        for key, bucket in ((("layer", layer), by_layer[layer]), (("suite", suite), by_suite[suite])):
             bucket["tests"] += 1
             bucket["cost_usd"] = round(bucket["cost_usd"] + a.total_cost, 2)
             bucket["value_usd"] = round(bucket["value_usd"] + a.total_value, 2)
-            bucket["regressions"] += a.regressions_caught
+            fixes_by_bucket[key].update(a.credited_fixes)
+            bucket["regressions"] = len(fixes_by_bucket[key])
         for e in a.entries:
             by_kind[e.kind.value] = round(by_kind[e.kind.value] + e.amount_usd, 2)
         verdict_counts[a.verdict.value] += 1
@@ -127,7 +131,7 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
         "total_value_usd": ledger.total_value,
         "net_usd": ledger.net,
         "portfolio_roi": round(ledger.net / ledger.total_cost, 3) if ledger.total_cost else None,
-        "regressions_caught": sum(a.regressions_caught for a in accounts),
+        "regressions_caught": len({sha for a in accounts for sha in a.credited_fixes}),
         "asset_tests": len(assets),
         "liability_tests": len(liabilities),
         "verdicts": dict(verdict_counts),

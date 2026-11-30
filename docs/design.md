@@ -212,12 +212,14 @@ flowchart LR
   B -- no --> C[Genuine failure at time t]
   C --> D{Fix commit on product code<br/>with t ≤ t_fix ≤ t + fix_window_days?}
   D -- no --> Y[No credit]
-  D -- yes --> E[regressions_caught += 1<br/>credit regression_value_usd<br/>consume that fix commit for this test]
+  D -- yes --> E[regressions_caught += 1<br/>consume that fix commit for this test]
+  E --> F[Each fix commit: regression_value_usd<br/>split evenly between the tests credited for it]
 ```
 
 Design choices:
 * **Only attempt-1 failures count.** A failure that only shows on a rerun is noise.
-* **A fix commit can be consumed once per test** so a single fix does not credit the same test repeatedly, but *can* credit several tests that all failed on it (they all provided signal).
+* **A fix commit can be consumed once per test** so a single fix does not credit the same test repeatedly. It *can* credit several tests that all failed before it: each records the catch in `regressions_caught` and `credited_fixes`.
+* **A fix commit is worth `regression_value_usd` once in total.** One fix is one defect kept out of production, so its value is split evenly between the tests credited for it. One bad commit that breaks 40 tests, followed by one fix, books $2,000 in all ($50 per test), not $80,000. Portfolio, layer and suite "regressions caught" count distinct fix commits.
 * **Fix window** is `thresholds.fix_window_days` in `testledger.yml` (default 3 days, the typical fix lead time on a red main branch). Raise it for weekly release trains, lower it if fixes land within hours. It is printed in the memo's assumptions.
 * **Fix pattern** is `sources.fix_commit_pattern` in `testledger.yml`, a case-insensitive regex matched against the commit subject. The default is `\b(fix|fixes|fixed|bug|hotfix|regression|defect|patch)\b`, so conventional-commit `fix:` prefixes match naturally. Teams using incident-ticket prefixes can set e.g. `^INC-\d+`. An invalid regex is rejected when the config loads.
 
@@ -229,7 +231,7 @@ Design choices:
 | `rerun_compute` | debit | Σ minutes of each rerun (attempt N > 1) ÷ tests that failed on attempt N − 1 of the same SHA × `ci_minute_usd`, charged to those tests; with no such failure, each test's own rerun time |
 | `triage_time` | debit | flakes × `triage_minutes_per_false_alarm` / 60 × `engineer_hourly_usd` |
 | `maintenance` | debit | (lines changed in test file ÷ tests sharing the file) × `maintenance_minutes_per_line` / 60 × `engineer_hourly_usd` |
-| `regression_caught` | credit | regressions_caught × `regression_value_usd` |
+| `regression_caught` | credit | Σ over the test's credited fix commits of `regression_value_usd` ÷ tests credited for that fix |
 | `risk_coverage` | credit | optional flat `risk_coverage_value_usd` for stable tests (default 0) |
 
 ### 6.4 Verdict decision tree

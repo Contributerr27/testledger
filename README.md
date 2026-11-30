@@ -86,7 +86,7 @@ When you use the GitHub Actions or Jenkins ingesters this metadata comes from th
 | GitHub Actions | `sources.github` | run history + artifacts via REST API, `run_attempt` = rerun |
 | NUnit 3 XML | `sources.junit_globs` | `TestResult.xml`; NUnit 2 exports are rejected with an explicit error; NUnit has no source path, so `file` is approximated from the class namespace (`Shop.Tests` becomes `Shop/Tests.cs`) |
 | Jenkins | `sources.jenkins` | build history + `testReport` JSON; same SHA in consecutive builds = rerun |
-| Azure DevOps Pipelines | `sources.azure_devops` | builds + test runs via REST API (`api-version=7.1`); repeated test runs on one build or SHA = reruns |
+| Azure DevOps Pipelines | `sources.azure_devops` | builds + test runs via REST API (`api-version=7.1`); a test run is keyed on its build, stage, phase and job, and a retried stage or job, or a later build of the same pipeline on the same SHA, = rerun. Azure gives no source path (only the assembly), so `file` is empty: path-based layer rules, churn and AI-test detection do not apply |
 | Mutation reports | `--mutation` | PIT XML, Stryker JSON, or `{file: score}` JSON |
 
 ## How it works (short version)
@@ -185,8 +185,7 @@ ruff check src tests
 ```
 
 ## Roadmap
-- [ ] GitLab CI ingester
-- [x] Azure DevOps ingester
+- [ ] GitLab CI and Azure DevOps ingesters
 - [ ] Code-ownership join (CODEOWNERS) so the memo is grouped by team
 - [x] Quarter-over-quarter diff (`testledger diff q3.json q4.json`)
 - [ ] Optional LLM narrative for the memo (opt-in, local or API)

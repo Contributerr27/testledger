@@ -7,7 +7,11 @@
       "sourceVersion": "bbbbbbb2222",
       "sourceBranch": "refs/heads/main",
       "startTime": "2026-09-12T10:00:00Z",
-      "finishTime": "2026-09-12T10:30:00Z"
+      "finishTime": "2026-09-12T10:30:00Z",
+      "status": "completed",
+      "definition": {
+        "id": 12
+      }
     },
     {
       "id": 101,
@@ -15,7 +19,11 @@
       "sourceVersion": "aaaaaaa1111",
       "sourceBranch": "refs/heads/main",
       "startTime": "2026-09-10T09:00:00Z",
-      "finishTime": "2026-09-10T09:30:00Z"
+      "finishTime": "2026-09-10T09:30:00Z",
+      "status": "completed",
+      "definition": {
+        "id": 12
+      }
     }
   ]
 }

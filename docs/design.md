@@ -78,7 +78,8 @@ src/testledger/
 │   ├── allure.py          allure-results/ folder → TestRun (+ one per retry round)
 │   ├── gitlog.py          git log → churn per test file, fix commits on product code
 │   ├── github_actions.py  REST client: runs → artifacts → zip → TestRun (with run_attempt)
-│   └── jenkins.py         JSON API: builds → testReport → TestRun (same SHA = rerun)
+│   ├── jenkins.py         JSON API: builds → testReport → TestRun (same SHA = rerun)
+│   └── codeowners.py      CODEOWNERS parser (GitHub rules, last match wins) → owners per test file
 ├── ledger/
 │   └── engine.py          Books debits/credits per test, detects flakes, credits
 │                          regressions, assigns verdicts
@@ -284,7 +285,7 @@ Rationale: high line coverage with low mutation score is the signature of an ass
 ```mermaid
 flowchart LR
   L[(Ledger)] --> S[summary: totals, ROI, verdict counts,<br/>annualised savings]
-  L --> BS[balance sheet: assets / liabilities,<br/>by layer, by suite]
+  L --> BS[balance sheet: assets / liabilities,<br/>by layer, by suite, by team]
   L --> IS[income statement: cost by kind vs value]
   L --> WO[write-offs: quarantine → retire → demote → fix]
   L --> AIL[ai liabilities]

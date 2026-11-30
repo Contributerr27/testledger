@@ -160,6 +160,8 @@ thresholds:
   retire_min_cost_usd: 25
   ai_min_mutation_score: 0.5
   ai_min_assertion_density: 0.8
+# narrative:                        # optional, used only with `analyze --narrative`
+#   { provider: ollama, model: llama3.1, endpoint: "http://localhost:11434/v1", api_key_env: OPENAI_API_KEY }
 sources:
   junit_globs: ["**/surefire-reports/*.xml", "**/TEST-*.xml"]
   codeowners: auto                  # group the memo by team from CODEOWNERS; a path, or null to disable.

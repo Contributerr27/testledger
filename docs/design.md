@@ -85,6 +85,9 @@ src/testledger/
 │                          regressions, assigns verdicts
 ├── aitest/
 │   └── detector.py        AI provenance markers, assertion density, mutation-score join
+├── narrative/
+│   ├── generate.py        Optional memo paragraph: prompt, provider call, number check
+│   └── providers.py       OpenAI-compatible HTTP client and the optional `openai` client
 ├── reports/
 │   └── builder.py         Balance sheet, income statement, write-offs, memo, ledger.json
 └── templates/

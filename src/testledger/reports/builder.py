@@ -71,7 +71,13 @@ def _acc_row(a: TestAccount) -> dict:
     }
 
 
-def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
+def build_reports(
+    ledger: Ledger,
+    cfg: Config,
+    *,
+    narrative: str | None = None,
+    narrative_model: str | None = None,
+) -> ReportBundle:
     accounts = list(ledger.accounts.values())
     assets = sorted((a for a in accounts if a.net > 0), key=lambda a: -a.net)
     liabilities = sorted((a for a in accounts if a.net < 0), key=lambda a: a.net)
@@ -204,6 +210,8 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
         "ai": ai_liabilities[:20],
         "notes": ledger.notes,
         "assumptions": assumptions,
+        "narrative": narrative,
+        "narrative_model": narrative_model,
         "by_owner": balance_sheet["by_owner"],
         "Layer": Layer,
         "top_assets": balance_sheet["assets"][:10],

@@ -196,9 +196,13 @@ def test_one_fix_commit_is_worth_one_regression_in_total(cfg):
 
 
 def test_shared_and_solo_fixes_are_valued_separately(cfg):
-    # A and B both fail before fix f1; later only A fails before fix f2.
+    # A and B both fail before fix f1 and go green; later only A fails before fix f2.
     a, b = "com.acme.unit.ATest.case", "com.acme.unit.BTest.case"
-    runs = [make_run("r1", "sha1", 1, 20, {a: F, b: F}), make_run("r2", "sha2", 1, 10, {a: F, b: P})]
+    runs = [
+        make_run("r1", "sha1", 1, 20, {a: F, b: F}),
+        make_run("r1g", "sha1g", 1, 15, {a: P, b: P}),
+        make_run("r2", "sha2", 1, 10, {a: F, b: P}),
+    ]
     runs += [make_run(f"r{i}", f"sha{i}", 1, 10 - i, {a: P, b: P}) for i in range(3, 7)]
     fixes = [
         FixCommit(sha="f1", timestamp=NOW - timedelta(days=19), message="fix: one"),
@@ -223,6 +227,56 @@ def test_two_fix_commits_at_the_same_time_both_count(cfg):
         FixCommit(sha="f2", timestamp=when, message="fix: two"),
     ]
     assert build_ledger(runs, cfg, fixes=fixes, now=NOW).accounts[UNIT].regressions_caught == 2
+
+
+def _always_red_with_unrelated_fixes() -> tuple[list, list]:
+    """BROKEN fails on 20 consecutive commits while the team lands 5 unrelated fixes."""
+    broken, ok = "com.acme.unit.BrokenTest.case", UNIT
+    runs = [make_run(f"r{i}", f"sha{i:03d}", 1, 20 - i, {broken: F, ok: P}) for i in range(20)]
+    fixes = [
+        FixCommit(sha=f"f{i}", timestamp=NOW - timedelta(days=19 - 4 * i), message="fix: other")
+        for i in range(5)
+    ]
+    return runs, fixes
+
+
+def test_test_that_never_recovers_earns_no_credit(cfg):
+    runs, fixes = _always_red_with_unrelated_fixes()
+    acc = build_ledger(runs, cfg, fixes=fixes, now=NOW).accounts["com.acme.unit.BrokenTest.case"]
+    assert acc.regressions_caught == 0 and acc.total_value == 0
+    assert acc.verdict != Verdict.ASSET
+
+
+def test_credit_goes_to_the_fix_after_which_the_test_recovered(cfg):
+    # Red for 5 commits through an unrelated fix, then the real fix, then green.
+    runs = [make_run(f"r{d}", f"sha{d}", 1, d, {UNIT: F}) for d in (20, 19, 18, 17, 16)]
+    runs += [make_run(f"g{d}", f"shag{d}", 1, d, {UNIT: P}) for d in (14, 13, 12, 11, 10)]
+    unrelated = FixCommit(sha="f-other", timestamp=NOW - timedelta(days=18.5), message="fix: other")
+    real = FixCommit(sha="f-real", timestamp=NOW - timedelta(days=15), message="fix: rounding")
+    acc = build_ledger(runs, cfg, fixes=[unrelated, real], now=NOW).accounts[UNIT]
+    assert acc.credited_fixes == ["f-real"]
+
+
+def test_unused_fix_stays_available_to_the_test_it_repaired(cfg):
+    # BROKEN stays red through every fix; OTHER fails once and recovers after f1.
+    runs, fixes = _always_red_with_unrelated_fixes()
+    other = "com.acme.unit.OtherTest.case"
+    runs[0].results.append(runs[0].results[1].model_copy(update={"test_id": other, "outcome": F}))
+    for r in runs[1:]:
+        r.results.append(r.results[1].model_copy(update={"test_id": other}))
+    ledger = build_ledger(runs, cfg, fixes=fixes, now=NOW)
+    assert ledger.accounts[other].credited_fixes == ["f0"]
+    # f0 is not shared with the broken test, so OTHER gets its full value.
+    assert ledger.accounts[other].total_value == pytest.approx(cfg.rates.regression_value_usd)
+
+
+def test_recovery_is_judged_in_the_failing_job(cfg):
+    # Fails on windows; after the fix linux passes but windows stays red: no credit.
+    runs = [make_run("w1", "sha1", 1, 20, {UNIT: F}, job="windows")]
+    runs += [make_run(f"w{i}", f"sha{i}", 1, 20 - i, {UNIT: F}, job="windows") for i in range(2, 7)]
+    runs += [make_run(f"l{i}", f"sha{i}", 1, 20 - i, {UNIT: P}, job="linux") for i in range(1, 7)]
+    fixes = [FixCommit(sha="f1", timestamp=NOW - timedelta(days=19.5), message="fix: path")]
+    assert build_ledger(runs, cfg, fixes=fixes, now=NOW).accounts[UNIT].regressions_caught == 0
 
 
 def test_flaky_failure_is_not_credited_even_with_nearby_fix(cfg):

@@ -36,7 +36,7 @@ Pipeline: **ingest → `list[TestRun]` + churn/fix commits + AI scan → ledger 
 - `aitest/detector.py` — flags AI-generated tests (provenance markers, assertion density) and joins mutation scores (PIT XML, Stryker JSON, or `{file: score}`) by `FooTest ↔ Foo`.
 - `ledger/engine.py` — the core logic (`build_ledger`, `_assign_verdicts`):
   - **Flake** = same-SHA, same-job (`TestRun.job`) fail→pass across attempts. This is the only flake signal; jobs of a CI matrix are separate executions.
-  - **Regression credit** = attempt-1 failure not in a flaky (sha,test) pair, followed within `thresholds.fix_window_days` (default 3) by a product-code commit whose subject matches `sources.fix_commit_pattern`. A fix commit is consumed once per test, and its `regression_value_usd` is split evenly between the tests credited for it; summary counts are distinct fix commits.
+  - **Regression credit** = attempt-1 failure not in a flaky (sha,test) pair, followed within `thresholds.fix_window_days` (default 3) by a product-code commit whose subject matches `sources.fix_commit_pattern`, after which the test's next attempt-1 run in the same job passes. A fix commit is consumed once per test, and its `regression_value_usd` is split evenly between the tests credited for it; summary counts are distinct fix commits.
   - Layer classification via substring rules; UI is checked first.
   - Verdict decision tree is documented in `docs/design.md` §6.4.
 - `reports/builder.py` — `build_reports` → `ReportBundle` → `write_reports` emits `memo.md/html` (Jinja templates in `templates/`), `balance_sheet.json`, `income_statement.json`, `writeoffs.json`, `ai_liabilities.json`, `ledger.json`, `summary.json`.

@@ -212,12 +212,15 @@ flowchart LR
   B -- no --> C[Genuine failure at time t]
   C --> D{Fix commit on product code<br/>with t ≤ t_fix ≤ t + fix_window_days?}
   D -- no --> Y[No credit]
-  D -- yes --> E[regressions_caught += 1<br/>consume that fix commit for this test]
+  D -- yes --> G{Next first-attempt run of the test<br/>in the same job after t_fix passed?}
+  G -- no --> Z[Try the next fix in the window;<br/>this fix stays available to other tests]
+  G -- yes --> E[regressions_caught += 1<br/>consume that fix commit for this test]
   E --> F[Each fix commit: regression_value_usd<br/>split evenly between the tests credited for it]
 ```
 
 Design choices:
 * **Only attempt-1 failures count.** A failure that only shows on a rerun is noise.
+* **The test must recover after the fix.** Credit needs its next first-attempt execution in the same job, after the fix commit, to pass. A test that stays red through a fix did not catch what that fix repaired. Without this rule, a test that fails on every commit picks up a credit from every unrelated fix that lands while it is red, and ends up as an `asset`. A failure with no later run in the window earns nothing yet; the next analysis picks it up.
 * **A fix commit can be consumed once per test** so a single fix does not credit the same test repeatedly. It *can* credit several tests that all failed before it: each records the catch in `regressions_caught` and `credited_fixes`.
 * **A fix commit is worth `regression_value_usd` once in total.** One fix is one defect kept out of production, so its value is split evenly between the tests credited for it. One bad commit that breaks 40 tests, followed by one fix, books $2,000 in all ($50 per test), not $80,000. Portfolio, layer and suite "regressions caught" count distinct fix commits.
 * **Fix window** is `thresholds.fix_window_days` in `testledger.yml` (default 3 days, the typical fix lead time on a red main branch). Raise it for weekly release trains, lower it if fixes land within hours. It is printed in the memo's assumptions.

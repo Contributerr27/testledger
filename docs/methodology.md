@@ -32,10 +32,11 @@ The default covers common layouts (`test/`, `tests/`, `spec/`, `e2e/`, `__tests_
 
 ## 3. Credits — the return
 
-A test earns its keep when it **fails on a real defect before production**. TestLedger infers this from two independent signals:
+A test earns its keep when it **fails on a real defect before production**. TestLedger infers this from three signals:
 
 1. the test failed on the **first attempt** of a commit and the failure was **not** cleared by re-running the same commit (so it is not a flake), and
-2. within **`thresholds.fix_window_days`** (default **3 days**) a **product-code** commit landed whose subject reads like a fix.
+2. within **`thresholds.fix_window_days`** (default **3 days**) a **product-code** commit landed whose subject reads like a fix, and
+3. the test **recovered after that fix**: its next first-attempt run in the same CI job passed. A test that stays red through a fix did not catch what the fix repaired, so a test that fails on every commit earns nothing from the unrelated fixes landing around it.
 
 Each fix commit is worth `regression_value_usd` — your organisation's cost of an escaped defect (debug time, hotfix, customer impact, incident). When several tests failed before the same fix, they all caught it, but it is still one defect: its value is split evenly between them. A bad commit that breaks 40 tests and is fixed once is worth $2,000, $50 per test, not $80,000. The default $2,000 is deliberately conservative; many organisations use $5–50k for customer-facing systems.
 

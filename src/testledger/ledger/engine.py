@@ -14,8 +14,9 @@ Value model (credits)
 ---------------------
 * **Regression caught** = a genuine failure (failed on first attempt, and was
   NOT subsequently passed on a rerun of the same SHA) that was followed within
-  ``thresholds.fix_window_days`` by a product-code commit matching the fix pattern.
-  Each fix commit is worth ``regression_value_usd`` once, split evenly between the
+  ``thresholds.fix_window_days`` by a product-code commit matching the fix pattern,
+  after which the test recovered (its next first-attempt execution in the same job
+  passed). Each fix commit is worth ``regression_value_usd`` once, split evenly between the
   tests credited for it.
 * **Risk coverage**     = optional flat value per stable test (default 0) for
   organisations that want to recognise a "safety net" value.
@@ -109,6 +110,32 @@ def _detect_flakes(runs: list[TestRun]) -> dict[str, int]:
     return flakes
 
 
+Timeline = dict[tuple[str, str | None], list[tuple[datetime, bool]]]
+"""(test id, job) -> first-attempt executions in time order, as (started_at, failed genuinely)."""
+
+
+def _first_attempt_timeline(runs: list[TestRun], flaky: set[tuple[RunKey, str]]) -> Timeline:
+    """Each test's first-attempt passes and genuine failures, per CI job.
+
+    A genuine failure is one that was not cleared by a rerun of the same SHA and job.
+    Flaky failures and skips are left out: they say nothing about whether the test is red.
+    """
+    out: Timeline = defaultdict(list)
+    for r in runs:
+        if r.attempt != 1:
+            continue
+        key = (r.commit_sha or "", r.job)
+        for res in r.results:
+            if res.outcome == Outcome.PASSED:
+                out[(res.test_id, r.job)].append((r.started_at.astimezone(UTC), False))
+            elif res.outcome.is_failure and (key, res.test_id) not in flaky:
+                out[(res.test_id, r.job)].append((r.started_at.astimezone(UTC), True))
+    for executions in out.values():
+        # At equal times a failure sorts first, so a tie never counts as a recovery.
+        executions.sort(key=lambda e: (e[0], not e[1]))
+    return out
+
+
 def _genuine_failures(runs: list[TestRun], flaky: set[tuple[RunKey, str]]) -> dict[str, list[datetime]]:
     """Failures on first attempt that were not later cleared by a rerun of the same SHA and job."""
     out: dict[str, list[datetime]] = defaultdict(list)
@@ -168,25 +195,33 @@ def _attribute_reruns(runs: list[TestRun]) -> dict[str, float]:
 
 
 def _credit_regressions(
-    failures: dict[str, list[datetime]], fixes: list[FixCommit], window: timedelta
+    timeline: Timeline, fixes: list[FixCommit], window: timedelta
 ) -> dict[str, list[str]]:
     """The fix commits (SHAs) each test is credited for.
 
     A genuine failure is matched to the earliest fix commit within ``window`` after it
-    that this test has not already used, so one fix credits a test at most once. Several
-    tests can be credited for the same fix; the engine splits that fix's value between them.
+    that this test has not already used and **after which the test recovered**: its next
+    first-attempt execution in the same job passed. A test that stays red through a fix
+    did not catch what that fix repaired, so the fix stays available to other tests, and
+    a test that never passes again earns nothing. One fix credits a test at most once;
+    several tests can be credited for the same fix, and the engine splits its value.
     """
     credited: dict[str, list[str]] = defaultdict(list)
     ordered = sorted(fixes, key=lambda f: f.timestamp.astimezone(UTC))
-    for test_id, times in failures.items():
-        used: set[str] = set()
-        for t in sorted(x.astimezone(UTC) for x in times):
+    used: dict[str, set[str]] = defaultdict(set)
+    for (test_id, _job), executions in sorted(timeline.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
+        for t, failed in executions:
+            if not failed:
+                continue
             for fix in ordered:
                 ft = fix.timestamp.astimezone(UTC)
-                if fix.sha in used or not t <= ft <= t + window:
+                if fix.sha in used[test_id] or not t <= ft <= t + window:
+                    continue
+                after = next((was_failure for when, was_failure in executions if when > ft), None)
+                if after is not False:  # still failing after the fix, or never ran again
                     continue
                 credited[test_id].append(fix.sha)
-                used.add(fix.sha)
+                used[test_id].add(fix.sha)
                 break
     return credited
 
@@ -242,8 +277,8 @@ def build_ledger(
     flakes = _detect_flakes(runs)
     rerun_minutes_by_test = _attribute_reruns(runs)
     flaky_pairs = _flaky_pairs(runs)
-    genuine = _genuine_failures(runs, flaky_pairs)
-    credited = _credit_regressions(genuine, fixes, timedelta(days=cfg.thresholds.fix_window_days))
+    timeline = _first_attempt_timeline(runs, flaky_pairs)
+    credited = _credit_regressions(timeline, fixes, timedelta(days=cfg.thresholds.fix_window_days))
     # One fix commit is one defect kept out of production, worth regression_value_usd once
     # in total however many tests failed before it.
     tests_per_fix = Counter(sha for shas in credited.values() for sha in shas)

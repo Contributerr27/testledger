@@ -44,10 +44,15 @@ class ReportBundle:
     assumptions: dict = field(default_factory=dict)
 
 
+LEDGER_SCHEMA_VERSION = 1
+
+
 def _acc_row(a: TestAccount) -> dict:
     return {
         "test_id": a.test_id,
         "suite": a.suite,
+        "file": a.file,
+        "owners": a.owners,
         "layer": a.layer.value,
         "executions": a.executions,
         "failures": a.failures,
@@ -66,7 +71,13 @@ def _acc_row(a: TestAccount) -> dict:
     }
 
 
-def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
+def build_reports(
+    ledger: Ledger,
+    cfg: Config,
+    *,
+    narrative: str | None = None,
+    narrative_model: str | None = None,
+) -> ReportBundle:
     accounts = list(ledger.accounts.values())
     assets = sorted((a for a in accounts if a.net > 0), key=lambda a: -a.net)
     liabilities = sorted((a for a in accounts if a.net < 0), key=lambda a: a.net)
@@ -75,6 +86,9 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
         lambda: {"tests": 0, "cost_usd": 0.0, "value_usd": 0.0, "regressions": 0}
     )
     by_suite: dict[str, dict] = defaultdict(
+        lambda: {"tests": 0, "cost_usd": 0.0, "value_usd": 0.0, "regressions": 0}
+    )
+    by_owner: dict[str, dict] = defaultdict(
         lambda: {"tests": 0, "cost_usd": 0.0, "value_usd": 0.0, "regressions": 0}
     )
     # Regressions are distinct fix commits: one fix caught by 40 tests is one regression.
@@ -89,9 +103,21 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
             bucket["value_usd"] = round(bucket["value_usd"] + a.total_value, 2)
             fixes_by_bucket[key].update(a.credited_fixes)
             bucket["regressions"] = len(fixes_by_bucket[key])
+        # A test with several owners is counted in full in each owner's row.
+        for owner in a.owners or ["(unowned)"]:
+            bucket = by_owner[owner]
+            bucket["tests"] += 1
+            bucket["cost_usd"] = round(bucket["cost_usd"] + a.total_cost, 2)
+            bucket["value_usd"] = round(bucket["value_usd"] + a.total_value, 2)
+            fixes_by_bucket[("owner", owner)].update(a.credited_fixes)
+            bucket["regressions"] = len(fixes_by_bucket[("owner", owner)])
         for e in a.entries:
             by_kind[e.kind.value] = round(by_kind[e.kind.value] + e.amount_usd, 2)
         verdict_counts[a.verdict.value] += 1
+
+    # Team grouping is only meaningful when at least one test has an owner.
+    if not any(a.owners for a in accounts):
+        by_owner.clear()
 
     writeoffs = [
         _acc_row(a)
@@ -145,6 +171,7 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
         "liabilities": [_acc_row(a) for a in liabilities[:50]],
         "by_layer": dict(by_layer),
         "by_suite": dict(sorted(by_suite.items(), key=lambda kv: kv[1]["cost_usd"], reverse=True)[:25]),
+        "by_owner": dict(sorted(by_owner.items(), key=lambda kv: kv[1]["cost_usd"], reverse=True)),
     }
     income_statement = {
         "costs": {
@@ -183,6 +210,9 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
         "ai": ai_liabilities[:20],
         "notes": ledger.notes,
         "assumptions": assumptions,
+        "narrative": narrative,
+        "narrative_model": narrative_model,
+        "by_owner": balance_sheet["by_owner"],
         "Layer": Layer,
         "top_assets": balance_sheet["assets"][:10],
         "top_liabilities": balance_sheet["liabilities"][:10],
@@ -191,6 +221,7 @@ def build_reports(ledger: Ledger, cfg: Config) -> ReportBundle:
     memo_html = env.get_template("memo.html.j2").render(**ctx, memo_md=memo_md)
 
     ledger_json = {
+        "schema_version": LEDGER_SCHEMA_VERSION,
         "summary": summary,
         "assumptions": assumptions,
         "accounts": [

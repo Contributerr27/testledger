@@ -17,7 +17,7 @@ Most tooling in this space stops at "which tests are flaky". TestLedger answers 
 | Artefact | Audience | What it says |
 |---|---|---|
 | `memo.md` / `memo.html` | VP Eng, CFO, Director of QE | Bottom line, reallocation recommendation, where the money goes, top liabilities/assets, assumptions |
-| `balance_sheet.json` | QE leads | Assets vs. liabilities per test, by pyramid layer, by suite |
+| `balance_sheet.json` | QE leads | Assets vs. liabilities per test, by pyramid layer, by suite, by team (CODEOWNERS) |
 | `income_statement.json` | Finance / QE leads | Cost by category (CI, reruns, triage, maintenance) vs. value delivered |
 | `writeoffs.json` | Team leads | The action list: **retire / demote / fix / quarantine**, each with a reason |
 | `ai_liabilities.json` | QE governance | AI-generated tests that fail mutation-score or assertion-density thresholds ("test theater") |
@@ -161,8 +161,12 @@ thresholds:
   retire_min_cost_usd: 25
   ai_min_mutation_score: 0.5
   ai_min_assertion_density: 0.8
+# narrative:                        # optional, used only with `analyze --narrative`
+#   { provider: ollama, model: llama3.1, endpoint: "http://localhost:11434/v1", api_key_env: OPENAI_API_KEY }
 sources:
   junit_globs: ["**/surefire-reports/*.xml", "**/TEST-*.xml"]
+  codeowners: auto                  # group the memo by team from CODEOWNERS; a path, or null to disable.
+                                    # Needs a `file` path in the reports; Maven Surefire writes none, so Java tests stay unowned.
   cucumber_globs: ["**/cucumber*.json"]
   git_repo: "."
   github: { repo: "acme/shop", workflow: "ci.yml", token_env: "GITHUB_TOKEN", max_runs: 200 }
@@ -186,10 +190,10 @@ ruff check src tests
 
 ## Roadmap
 - [ ] GitLab CI and Azure DevOps ingesters
-- [ ] Code-ownership join (CODEOWNERS) so the memo is grouped by team
+- [x] Code-ownership join (CODEOWNERS) so the memo is grouped by team
 - [x] Quarter-over-quarter diff (`testledger diff q3.json q4.json`)
-- [ ] Optional LLM narrative for the memo (opt-in, local or API)
-- [ ] Web dashboard reading `ledger.json`
+- [x] Optional LLM narrative for the memo (opt-in, local or API)
+- [x] Web dashboard reading `ledger.json`
 
 ## License
 MIT © Suresh Babu. See [LICENSE](LICENSE).

@@ -7,10 +7,11 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from conftest import NOW, make_run
 from typer.testing import CliRunner
 
-from testledger.cli import _meta_from_path, app
+from testledger.cli import _job_from_path, _load_local_runs, _meta_from_path, app
 from testledger.config import Config
 from testledger.ledger import build_ledger
 from testledger.models import FixCommit, Outcome
@@ -58,12 +59,64 @@ def test_reports_render_and_write(tmp_path: Path, cfg: Config):
     assert len(data["accounts"]) == 2 and all("entries" in a for a in data["accounts"])
 
 
+def test_report_totals_count_each_fix_commit_once(cfg: Config):
+    # One bad commit breaks a unit and a UI test; a single fix follows.
+    unit, ui = "com.acme.unit.CalcTest.adds", "com.acme.ui.CheckoutSeleniumTest.full_flow"
+    runs = [make_run("r1", "sha1", 1, 20, {unit: F, ui: F})]
+    runs += [make_run(f"r{i}", f"sha{i}", 1, 20 - i, {unit: P, ui: P}) for i in range(2, 8)]
+    fixes = [FixCommit(sha="f", timestamp=NOW - timedelta(days=19), message="fix: calc")]
+    bundle = build_reports(build_ledger(runs, cfg, fixes=fixes, now=NOW), cfg)
+    assert bundle.summary["regressions_caught"] == 1
+    assert bundle.summary["total_value_usd"] == pytest.approx(cfg.rates.regression_value_usd)
+    by_layer = bundle.balance_sheet["by_layer"]
+    assert by_layer["unit"]["regressions"] == by_layer["ui"]["regressions"] == 1
+
+
+def test_html_memo_escapes_report_data(cfg: Config):
+    # Test ids and the org name come from reports and config, so they must never render as markup.
+    hostile = "com.acme.ui.Checkout<script>alert(1)</script>Test.flow"
+    # Flaky on every commit, so it is quarantine-grade and listed in the memo.
+    runs = []
+    for i in range(1, 9):
+        runs += [
+            make_run(f"r{i}", f"sha{i}", 1, i, {hostile: F}, duration=60),
+            make_run(f"r{i}b", f"sha{i}", 2, i, {hostile: P}, duration=60),
+        ]
+    cfg = cfg.model_copy(update={"org_name": "Acme <b>&</b> Co"})
+    bundle = build_reports(build_ledger(runs, cfg, now=NOW), cfg)
+    assert hostile in bundle.memo_markdown  # the test is listed in the memo
+    assert "<script>" not in bundle.memo_html
+    assert "Checkout&lt;script&gt;alert(1)&lt;/script&gt;Test" in bundle.memo_html
+    assert "Acme &lt;b&gt;&amp;&lt;/b&gt; Co" in bundle.memo_html
+    # Markdown is not HTML-escaped: it keeps the text as written.
+    assert "Acme <b>&</b> Co" in bundle.memo_markdown
+
+
 def test_meta_from_path_conventions():
     sha, attempt, ts = _meta_from_path(Path("ci/20260915T1030-066b939951-attempt2/TEST-x.xml"))
     assert sha == "066b939951" and attempt == 2 and ts.isoformat() == "2026-09-15T10:30:00+00:00"
     sha, attempt, ts = _meta_from_path(Path("ci/2026-09-15-abc1234-a1/junit.xml"))
     assert sha == "abc1234" and attempt == 1 and ts.day == 15
     assert _meta_from_path(Path("surefire-reports/TEST-x.xml")) == (None, 1, None)
+
+
+def test_job_from_path_is_the_folder_below_the_run_folder():
+    assert _job_from_path(Path("ci/20260915-abc1234-attempt1/windows-py312/junit.xml")) == "windows-py312"
+    assert _job_from_path(Path("ci/20260915-abc1234-attempt2/linux/target/TEST-x.xml")) == "linux/target"
+    assert _job_from_path(Path("ci/20260915-abc1234-attempt1/junit.xml")) is None
+    assert _job_from_path(Path("surefire-reports/TEST-x.xml")) is None
+
+
+def test_matrix_folders_of_one_sha_are_not_reruns(tmp_path: Path, fixtures: Path):
+    # The same SHA tested on two matrix jobs, attempt 1 each: no rerun, no flake.
+    xml = (fixtures / "junit/surefire.xml").read_text(encoding="utf-8")
+    for job in ("windows", "linux"):
+        d = tmp_path / "20260915-abc1234-attempt1" / job
+        d.mkdir(parents=True)
+        (d / "TEST-results.xml").write_text(xml, encoding="utf-8")
+    runs = _load_local_runs(Config(), tmp_path)
+    assert sorted(r.job or "" for r in runs) == ["linux", "windows"]
+    assert all(r.attempt == 1 and r.commit_sha == "abc1234" for r in runs)
 
 
 def test_cli_end_to_end(tmp_path: Path, fixtures: Path):

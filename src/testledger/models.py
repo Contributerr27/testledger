@@ -55,6 +55,11 @@ class TestRun(BaseModel):
     commit_sha: str | None = None
     branch: str | None = None
     attempt: int = Field(default=1, description="1 = first execution; >1 means a rerun of the same SHA")
+    job: str | None = Field(
+        default=None,
+        description="CI job or matrix entry (e.g. 'test-windows-3.12'); runs of one SHA in different "
+        "jobs are separate executions, not reruns of each other",
+    )
     source: str = Field(default="junit", description="junit | cucumber | allure | github-actions | jenkins")
     results: list[TestResult] = Field(default_factory=list)
 
@@ -129,6 +134,9 @@ class TestAccount(BaseModel):
     name: str
     suite: str = ""
     file: str | None = None
+    owners: list[str] = Field(
+        default_factory=list, description="CODEOWNERS entries for the test's file; empty when unowned"
+    )
     layer: Layer = Layer.UNKNOWN
     executions: int = 0
     failures: int = 0
@@ -137,7 +145,11 @@ class TestAccount(BaseModel):
     )
     flake_rate: float = 0.0
     avg_duration_s: float = 0.0
-    regressions_caught: int = 0
+    regressions_caught: int = Field(default=0, description="fix commits this test is credited for")
+    credited_fixes: list[str] = Field(
+        default_factory=list,
+        description="SHAs of those fix commits; a fix shared with other tests splits its value",
+    )
     churn_commits: int = 0
     churn_lines: int = 0
     entries: list[LedgerEntry] = Field(default_factory=list)

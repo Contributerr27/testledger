@@ -17,7 +17,7 @@ Most tooling in this space stops at "which tests are flaky". TestLedger answers 
 | Artefact | Audience | What it says |
 |---|---|---|
 | `memo.md` / `memo.html` | VP Eng, CFO, Director of QE | Bottom line, reallocation recommendation, where the money goes, top liabilities/assets, assumptions |
-| `balance_sheet.json` | QE leads | Assets vs. liabilities per test, by pyramid layer, by suite |
+| `balance_sheet.json` | QE leads | Assets vs. liabilities per test, by pyramid layer, by suite, by team (CODEOWNERS) |
 | `income_statement.json` | Finance / QE leads | Cost by category (CI, reruns, triage, maintenance) vs. value delivered |
 | `writeoffs.json` | Team leads | The action list: **retire / demote / fix / quarantine**, each with a reason |
 | `ai_liabilities.json` | QE governance | AI-generated tests that fail mutation-score or assertion-density thresholds ("test theater") |
@@ -65,6 +65,13 @@ ci-reports/
   20260915-066b939951-attempt2/TEST-results.xml      #   same SHA, attempt 2 => a rerun
   20260917-17f9d0b9e0-attempt1/cucumber.json
 ```
+If one commit is tested on several CI jobs (an OS or Python matrix), put each job's reports in a subfolder named after the job, the same name on every attempt:
+
+```
+ci-reports/
+  20260915-066b939951-attempt1/windows-py312/TEST-results.xml
+  20260915-066b939951-attempt1/linux-py312/TEST-results.xml    # same SHA, another job => not a rerun
+```
 When you use the GitHub Actions or Jenkins ingesters this metadata comes from the CI API automatically.
 
 ## Inputs supported (v1)
@@ -77,6 +84,7 @@ When you use the GitHub Actions or Jenkins ingesters this metadata comes from th
 | Allure results (JUnit 5, TestNG, pytest, Playwright, …) | `sources.allure_globs` | one `allure-results/` folder = one run; retries (same `historyId`) = reruns |
 | Git history | `sources.git_repo` | maintenance churn on test files; fix-commit detection for value credit |
 | GitHub Actions | `sources.github` | run history + artifacts via REST API, `run_attempt` = rerun |
+| NUnit 3 XML | `sources.junit_globs` | `TestResult.xml`; NUnit 2 exports are rejected with an explicit error; NUnit has no source path, so `file` is approximated from the class namespace (`Shop.Tests` becomes `Shop/Tests.cs`) |
 | Jenkins | `sources.jenkins` | build history + `testReport` JSON; same SHA in consecutive builds = rerun |
 | Mutation reports | `--mutation` | PIT XML, Stryker JSON, or `{file: score}` JSON |
 
@@ -99,7 +107,7 @@ flowchart LR
 
 **Debits (cost) per test:** CI minutes × rate · rerun minutes · flaky false-alarms × triage minutes × engineer rate · test-file lines changed × maintenance minutes × engineer rate.
 
-**Credits (value) per test:** a genuine first-attempt failure (not cleared by a same-SHA rerun) followed within 3 days (`thresholds.fix_window_days`) by a product-code commit that looks like a fix, valued at your organisation's cost of a production defect.
+**Credits (value) per test:** a genuine first-attempt failure (not cleared by a same-SHA rerun) followed within 3 days (`thresholds.fix_window_days`) by a product-code commit that looks like a fix, after which the test passes again, valued at your organisation's cost of a production defect. A fix counts once: tests that failed before the same fix share its value.
 
 **Verdicts:** `quarantine` (flake ≥ 30 %) · `retire` (no catches, net negative, cost above floor) · `demote` (UI test whose cost-per-catch is ≥ 3× the service-layer median) · `fix` (valuable but flaky or slow) · `asset` · `hold`.
 
@@ -156,6 +164,8 @@ thresholds:
 #   { provider: ollama, model: llama3.1, endpoint: "http://localhost:11434/v1", api_key_env: OPENAI_API_KEY }
 sources:
   junit_globs: ["**/surefire-reports/*.xml", "**/TEST-*.xml"]
+  codeowners: auto                  # group the memo by team from CODEOWNERS; a path, or null to disable.
+                                    # Needs a `file` path in the reports; Maven Surefire writes none, so Java tests stay unowned.
   cucumber_globs: ["**/cucumber*.json"]
   git_repo: "."
   github: { repo: "acme/shop", workflow: "ci.yml", token_env: "GITHUB_TOKEN", max_runs: 200 }

@@ -120,6 +120,7 @@ def fetch_builds(
                 commit_sha=sha,
                 branch=branch,
                 attempt=attempt,
+                job=job,
                 source="jenkins",
                 results=results,
             )

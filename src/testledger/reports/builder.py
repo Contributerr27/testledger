@@ -44,10 +44,15 @@ class ReportBundle:
     assumptions: dict = field(default_factory=dict)
 
 
+LEDGER_SCHEMA_VERSION = 1
+
+
 def _acc_row(a: TestAccount) -> dict:
     return {
         "test_id": a.test_id,
         "suite": a.suite,
+        "file": a.file,
+        "owners": a.owners,
         "layer": a.layer.value,
         "executions": a.executions,
         "failures": a.failures,
@@ -83,17 +88,36 @@ def build_reports(
     by_suite: dict[str, dict] = defaultdict(
         lambda: {"tests": 0, "cost_usd": 0.0, "value_usd": 0.0, "regressions": 0}
     )
+    by_owner: dict[str, dict] = defaultdict(
+        lambda: {"tests": 0, "cost_usd": 0.0, "value_usd": 0.0, "regressions": 0}
+    )
+    # Regressions are distinct fix commits: one fix caught by 40 tests is one regression.
+    fixes_by_bucket: dict[tuple[str, str], set[str]] = defaultdict(set)
     by_kind: dict[str, float] = defaultdict(float)
     verdict_counts: dict[str, int] = defaultdict(int)
     for a in accounts:
-        for bucket in (by_layer[a.layer.value], by_suite[a.suite or "(no suite)"]):
+        layer, suite = a.layer.value, a.suite or "(no suite)"
+        for key, bucket in ((("layer", layer), by_layer[layer]), (("suite", suite), by_suite[suite])):
             bucket["tests"] += 1
             bucket["cost_usd"] = round(bucket["cost_usd"] + a.total_cost, 2)
             bucket["value_usd"] = round(bucket["value_usd"] + a.total_value, 2)
-            bucket["regressions"] += a.regressions_caught
+            fixes_by_bucket[key].update(a.credited_fixes)
+            bucket["regressions"] = len(fixes_by_bucket[key])
+        # A test with several owners is counted in full in each owner's row.
+        for owner in a.owners or ["(unowned)"]:
+            bucket = by_owner[owner]
+            bucket["tests"] += 1
+            bucket["cost_usd"] = round(bucket["cost_usd"] + a.total_cost, 2)
+            bucket["value_usd"] = round(bucket["value_usd"] + a.total_value, 2)
+            fixes_by_bucket[("owner", owner)].update(a.credited_fixes)
+            bucket["regressions"] = len(fixes_by_bucket[("owner", owner)])
         for e in a.entries:
             by_kind[e.kind.value] = round(by_kind[e.kind.value] + e.amount_usd, 2)
         verdict_counts[a.verdict.value] += 1
+
+    # Team grouping is only meaningful when at least one test has an owner.
+    if not any(a.owners for a in accounts):
+        by_owner.clear()
 
     writeoffs = [
         _acc_row(a)
@@ -133,7 +157,7 @@ def build_reports(
         "total_value_usd": ledger.total_value,
         "net_usd": ledger.net,
         "portfolio_roi": round(ledger.net / ledger.total_cost, 3) if ledger.total_cost else None,
-        "regressions_caught": sum(a.regressions_caught for a in accounts),
+        "regressions_caught": len({sha for a in accounts for sha in a.credited_fixes}),
         "asset_tests": len(assets),
         "liability_tests": len(liabilities),
         "verdicts": dict(verdict_counts),
@@ -147,6 +171,7 @@ def build_reports(
         "liabilities": [_acc_row(a) for a in liabilities[:50]],
         "by_layer": dict(by_layer),
         "by_suite": dict(sorted(by_suite.items(), key=lambda kv: kv[1]["cost_usd"], reverse=True)[:25]),
+        "by_owner": dict(sorted(by_owner.items(), key=lambda kv: kv[1]["cost_usd"], reverse=True)),
     }
     income_statement = {
         "costs": {
@@ -174,7 +199,9 @@ def build_reports(
     }
     assumptions = cfg.rates.model_dump() | {"thresholds": cfg.thresholds.model_dump()}
 
-    env = Environment(loader=PackageLoader("testledger", "templates"), autoescape=select_autoescape(["html"]))
+    env = Environment(
+        loader=PackageLoader("testledger", "templates"), autoescape=select_autoescape(["html", "html.j2"])
+    )
     ctx = {
         "s": summary,
         "bs": balance_sheet,
@@ -185,6 +212,7 @@ def build_reports(
         "assumptions": assumptions,
         "narrative": narrative,
         "narrative_model": narrative_model,
+        "by_owner": balance_sheet["by_owner"],
         "Layer": Layer,
         "top_assets": balance_sheet["assets"][:10],
         "top_liabilities": balance_sheet["liabilities"][:10],
@@ -193,6 +221,7 @@ def build_reports(
     memo_html = env.get_template("memo.html.j2").render(**ctx, memo_md=memo_md)
 
     ledger_json = {
+        "schema_version": LEDGER_SCHEMA_VERSION,
         "summary": summary,
         "assumptions": assumptions,
         "accounts": [

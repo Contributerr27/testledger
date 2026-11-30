@@ -30,12 +30,14 @@ def make_run(
     outcomes: dict[str, Outcome],
     duration: float = 1.0,
     file: str | None = None,
+    job: str | None = None,
 ) -> TestRun:
     return TestRun(
         run_id=run_id,
         started_at=NOW - timedelta(days=days_ago),
         commit_sha=sha,
         attempt=attempt,
+        job=job,
         results=[
             TestResult(
                 test_id=t,

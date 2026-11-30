@@ -95,7 +95,12 @@ class Narrative(BaseModel):
 
 class Sources(BaseModel):
     junit_globs: list[str] = Field(
-        default_factory=lambda: ["**/surefire-reports/*.xml", "**/junit*.xml", "**/TEST-*.xml"]
+        default_factory=lambda: [
+            "**/surefire-reports/*.xml",
+            "**/junit*.xml",
+            "**/TEST-*.xml",
+            "**/TestResult.xml",
+        ]
     )
     cucumber_globs: list[str] = Field(default_factory=lambda: ["**/cucumber*.json"])
     allure_globs: list[str] = Field(
@@ -113,6 +118,11 @@ class Sources(BaseModel):
         default_factory=lambda: list(DEFAULT_TEST_PATH_PATTERNS),
         description="Regexes (case-insensitive, '/' separators) identifying test files; a path matching "
         "any one is a test. Drives maintenance churn and which files fix commits ignore",
+    )
+    codeowners: str | None = Field(
+        default="auto",
+        description="Path to a CODEOWNERS file (relative to git_repo), 'auto' to look in "
+        ".github/, the repo root and docs/ (GitHub's order), or null to disable team grouping",
     )
     github: dict[str, Any] | None = Field(
         default=None,

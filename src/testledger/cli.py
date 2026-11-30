@@ -36,6 +36,7 @@ from testledger.ingest.gitlog import default_since
 from testledger.ledger import build_ledger
 from testledger.models import TestRun
 from testledger.reports import build_reports, write_reports
+from testledger.reports.builder import LEDGER_SCHEMA_VERSION
 from testledger.reports.diff import Snapshot, compare_ledgers, diff_markdown, diff_tables
 
 app = typer.Typer(
@@ -78,6 +79,19 @@ def _meta_from_path(p: Path) -> tuple[str | None, int, datetime | None]:
     return sha, attempt, ts
 
 
+def _job_from_path(p: Path) -> str | None:
+    """The CI job of a local report: the folders between the run folder and the file.
+
+    reports/20260915-abc1234-attempt1/windows-py312/junit.xml is job 'windows-py312'.
+    Files directly in the run folder, or outside any run folder, have no job.
+    """
+    folders = p.parts[:-1]
+    for i in range(len(folders) - 1, -1, -1):
+        if RUN_META.search(folders[i]):
+            return "/".join(folders[i + 1 :]) or None
+    return None
+
+
 def _glob_unique(root: Path, patterns: list[str]) -> list[str]:
     """Matches for every pattern, each path once, in first-match order.
 
@@ -97,21 +111,21 @@ def _load_local_runs(cfg: Config, root: Path) -> list[TestRun]:
     for f in _glob_unique(root, cfg.sources.junit_globs):
         sha, attempt, ts = _meta_from_path(Path(f))
         try:
-            runs.append(
-                parse_junit_xml(
-                    f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
-                )
+            run = parse_junit_xml(
+                f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
             )
+            run.job = _job_from_path(Path(f))
+            runs.append(run)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]skip {f}: {exc}[/yellow]")
     for f in _glob_unique(root, cfg.sources.cucumber_globs):
         sha, attempt, ts = _meta_from_path(Path(f))
         try:
-            runs.append(
-                parse_cucumber_json(
-                    f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
-                )
+            run = parse_cucumber_json(
+                f, commit_sha=sha, attempt=attempt, started_at=ts, run_id=str(Path(f).parent.name)
             )
+            run.job = _job_from_path(Path(f))
+            runs.append(run)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]skip {f}: {exc}[/yellow]")
     for d in _glob_unique(root, cfg.sources.allure_globs):
@@ -121,11 +135,12 @@ def _load_local_runs(cfg: Config, root: Path) -> list[TestRun]:
         # _meta_from_path reads the parents of its argument, so pass a path inside the folder.
         sha, attempt, ts = _meta_from_path(folder / "_")
         try:
-            runs.extend(
-                parse_allure_results(
-                    folder, commit_sha=sha, attempt=attempt, started_at=ts, run_id=folder.parent.name
-                )
+            allure_runs = parse_allure_results(
+                folder, commit_sha=sha, attempt=attempt, started_at=ts, run_id=folder.parent.name
             )
+            for run in allure_runs:
+                run.job = _job_from_path(folder / "_")
+            runs.extend(allure_runs)
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]skip {d}: {exc}[/yellow]")
     return runs
@@ -260,7 +275,20 @@ def analyze(
         if mutation_report:
             attach_mutation_scores(ai_signals, load_mutation_report(mutation_report))
 
-    ledger = build_ledger(runs, cfg, churn=churn, fixes=fixes, ai_signals=ai_signals, now=now)
+    codeowners = None
+    if cfg.sources.codeowners is not None:
+        from testledger.ingest.codeowners import CodeOwners
+
+        co_path = None if cfg.sources.codeowners == "auto" else cfg.sources.codeowners
+        codeowners = CodeOwners.load(Path(repo or "."), co_path)
+        if codeowners is not None:
+            console.print("Grouping costs by team from CODEOWNERS.")
+        elif co_path is not None:
+            console.print(f"[yellow]codeowners file not found: {co_path}; team grouping is off[/yellow]")
+
+    ledger = build_ledger(
+        runs, cfg, churn=churn, fixes=fixes, ai_signals=ai_signals, codeowners=codeowners, now=now
+    )
     bundle = build_reports(ledger, cfg)
     if narrative:
         # Lazy import: with the flag off nothing narrative-related is imported or sent anywhere.
@@ -337,6 +365,62 @@ def diff(
         if not rows:
             table.add_row("None")
         console.print(table)
+
+
+def _script_json(value: object) -> str:
+    """JSON that is safe inside a <script> element: < > & become \\u escapes, which JSON.parse reads back."""
+    return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _read_dashboard_ledger(path: Path) -> dict:
+    ledger_file = path / "ledger.json"
+    if not ledger_file.exists():
+        raise typer.BadParameter(f"{ledger_file} not found — run `testledger analyze` first.")
+    try:
+        data = json.loads(ledger_file.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise typer.BadParameter(f"Could not read {ledger_file}: {exc}") from exc
+    # Ledgers written before schema_version existed have the version-1 shape.
+    version = data.get("schema_version", LEDGER_SCHEMA_VERSION)
+    if version != LEDGER_SCHEMA_VERSION:
+        raise typer.BadParameter(
+            f"{ledger_file} has schema_version {version!r}; this dashboard only reads "
+            f"version {LEDGER_SCHEMA_VERSION}. Regenerate the ledger with this TestLedger."
+        )
+    return data
+
+
+@app.command()
+def dashboard(
+    out: Path = typer.Argument(Path("testledger-out"), help="Output folder from `analyze`"),
+    compare: Path | None = typer.Option(
+        None, "--compare", "-c", help="Older output folder; its ledger.json is compared against"
+    ),
+    filename: str = typer.Option("dashboard.html", "--filename", help="File name to write"),
+) -> None:
+    """Write a self-contained, offline dashboard.html from ledger.json."""
+    from jinja2 import Environment, PackageLoader, select_autoescape
+
+    data = _read_dashboard_ledger(out)
+    diff_json = "null"
+    if compare is not None:
+        _read_dashboard_ledger(compare)  # refuse unknown versions on both sides
+        report = compare_ledgers(Snapshot.read(compare / "ledger.json"), Snapshot.read(out / "ledger.json"))
+        diff_json = _script_json(report)
+    ledger_json = _script_json(data)
+    env = Environment(
+        loader=PackageLoader("testledger", "templates"), autoescape=select_autoescape(["html", "html.j2"])
+    )
+    html = env.get_template("dashboard.html.j2").render(
+        s=data["summary"],
+        schema_version=data.get("schema_version", LEDGER_SCHEMA_VERSION),
+        ledger_json=ledger_json,
+        diff_json=diff_json,
+        compare_from=str(compare) if compare else None,
+    )
+    target = out / filename
+    target.write_text(html, encoding="utf-8")
+    console.print(f"Wrote [bold]{target}[/bold] — open it in any browser; it works offline.")
 
 
 @app.command()

@@ -10,10 +10,12 @@ TestLedger books every test as an account over a rolling window (default 90 days
 
 | Cost | Why it is real | Source of the number |
 |---|---|---|
-| **CI compute** | Every execution burns runner minutes | duration in the result file × your per-minute rate |
-| **Rerun compute** | A red build is re-run; the whole job pays again | executions on attempt > 1 |
+| **CI compute** | Every execution burns runner minutes | first-attempt duration in the result file × your per-minute rate |
+| **Rerun compute** | A red build is re-run; the whole job pays again | all minutes of each rerun (attempt > 1), charged to the tests that failed on the attempt before it and split evenly between them |
 | **Triage time** | The largest hidden cost. An engineer opens the failure, reads logs, decides "probably flaky", re-runs | flaky false alarms × minutes per false alarm × fully-loaded hourly rate |
 | **Maintenance** | Brittle tests are edited every time the product moves | lines *modified* in existing test files in the window (git; creating a new test is authoring, not maintenance), × minutes per line × hourly rate. Test files are those matching `sources.test_path_patterns` |
+
+Each execution is booked once. A rerun's minutes are not charged to the stable tests that only came along for it: the tests whose failure made someone press "re-run" pay for the whole job. If nothing failed on the earlier attempt (a manual rerun) or the run has no commit SHA, each test in the rerun is charged its own time.
 
 Industrial studies put flake rates at 4–16 % of tests and show that teams shift effort from investigation to blind reruns precisely because triage is expensive; TestLedger makes that cost visible per test.
 
@@ -30,12 +32,13 @@ The default covers common layouts (`test/`, `tests/`, `spec/`, `e2e/`, `__tests_
 
 ## 3. Credits — the return
 
-A test earns its keep when it **fails on a real defect before production**. TestLedger infers this from two independent signals:
+A test earns its keep when it **fails on a real defect before production**. TestLedger infers this from three signals:
 
 1. the test failed on the **first attempt** of a commit and the failure was **not** cleared by re-running the same commit (so it is not a flake), and
-2. within **`thresholds.fix_window_days`** (default **3 days**) a **product-code** commit landed whose subject reads like a fix.
+2. within **`thresholds.fix_window_days`** (default **3 days**) a **product-code** commit landed whose subject reads like a fix, and
+3. the test **recovered after that fix**: its next first-attempt run in the same CI job passed. A test that stays red through a fix did not catch what the fix repaired, so a test that fails on every commit earns nothing from the unrelated fixes landing around it.
 
-Each such event is worth `regression_value_usd` — your organisation's cost of an escaped defect (debug time, hotfix, customer impact, incident). The default $2,000 is deliberately conservative; many organisations use $5–50k for customer-facing systems.
+Each fix commit is worth `regression_value_usd` — your organisation's cost of an escaped defect (debug time, hotfix, customer impact, incident). When several tests failed before the same fix, they all caught it, but it is still one defect: its value is split evenly between them. A bad commit that breaks 40 tests and is fixed once is worth $2,000, $50 per test, not $80,000. The default $2,000 is deliberately conservative; many organisations use $5–50k for customer-facing systems.
 
 An optional `risk_coverage_value_usd` lets you recognise a flat "safety net" value for every stable test. It defaults to 0 so the memo stays evidence-based; turn it on if you want to reflect option value.
 
@@ -43,7 +46,9 @@ An optional `risk_coverage_value_usd` lets you recognise a flat "safety net" val
 
 Most flake detectors need a plugin, a retry wrapper, or a vendor SaaS. TestLedger uses the one signal every CI system already produces: **the same commit was executed more than once.** If a test failed on attempt 1 and passed on attempt 2 of the same SHA, nothing changed but the weather — that is a flake, by definition. GitHub Actions exposes `run_attempt`; Jenkins exposes the built SHA per build; for local folders you encode the SHA and attempt in the directory name.
 
-Flake rate is computed **per commit tested** (flaky commits ÷ first-attempt executions). Counting the reruns themselves in the denominator would dilute the very signal the reruns reveal: a test that fails on 4 of 10 commits is 40 % flaky, not 4 ÷ 14 = 29 %.
+Only reruns **in the same CI job** count. When one commit is tested on several jobs (an OS or Python matrix), those are separate executions in different environments: a test that fails on Windows and passes on Linux for the same commit is a genuine, platform-specific failure, not a flake. The job is the artifact name on GitHub Actions, the job on Jenkins, and the subfolder below the run folder for local reports.
+
+Flake rate is computed **per commit tested** (flaky commit-and-job runs ÷ first-attempt executions). Counting the reruns themselves in the denominator would dilute the very signal the reruns reveal: a test that fails on 4 of 10 commits is 40 % flaky, not 4 ÷ 14 = 29 %.
 
 ## 5. Verdicts
 
@@ -75,10 +80,12 @@ AI assistants generate tests quickly, and those tests often pass because their a
 5. **AI governance** — unverified AI tests.
 6. **Assumptions** — every rate, so finance can challenge inputs rather than conclusions.
 
+**Team totals.** When a `CODEOWNERS` file is found, each test's `file` is matched with GitHub's rules (last matching pattern wins; `docs/*` does not own nested files; a pattern with no owners clears ownership) and the memo gains a "By team" table. A test with several owners is counted in full in each owner's row, so the team rows can add up to more than the total; regressions are distinct fix commits per team. Tests without an owner, or without a `file` in the report (Maven Surefire writes none), land in `(unowned)`.
+
 ## 9. Known biases and how to correct them
 
 * **Under-counting value** when fixes are not labelled as fixes → adopt conventional commits or set `sources.fix_commit_pattern` (e.g. `^INC-\d+` for incident-ticket prefixes).
-* **Over-counting value** when a fix commit coincides with an unrelated genuine failure → the fix window (`thresholds.fix_window_days`) and one-fix-per-test rule limit this; use `ledger.json` to audit.
+* **Over-counting value** when a fix commit coincides with an unrelated genuine failure → the fix window (`thresholds.fix_window_days`), the one-fix-per-test rule and splitting each fix's value between the tests credited for it limit this; each `regression_caught` entry in `ledger.json` names its fix commits, for auditing.
 * **Shared files** spread maintenance cost evenly across the tests in them → split files by behaviour if you want precision.
 * **No history** (shallow clone) → churn and fixes are empty; use `fetch-depth: 0`.
 

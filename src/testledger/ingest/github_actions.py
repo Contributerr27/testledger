@@ -146,5 +146,8 @@ def fetch_runs(
             )
             if run:
                 run.source = "github-actions"
+                # Artifact names are unique within a workflow run, so each matrix job
+                # that uploads its own results is a separate execution, not a rerun.
+                run.job = art["name"]
                 runs.append(run)
     return runs

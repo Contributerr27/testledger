@@ -20,7 +20,7 @@ Existing tools detect flaky tests or ask leaders to type guesses into an ROI cal
 | Goals | Non-goals (v1) |
 |---|---|
 | Framework-agnostic (JUnit, TestNG, Cucumber, pytest, Jest …) | Replacing a test-management system |
-| CI-agnostic (local folders, GitHub Actions, Jenkins) | Real-time dashboards (the JSON output feeds those) |
+| CI-agnostic (local folders, GitHub Actions, Jenkins) | Real-time dashboards (the static `testledger dashboard` page and the JSON output feed those) |
 | Zero changes to test code or pipelines | Precise accounting — the model is *comparative*, not an invoice |
 | Platform-independent (Windows/macOS/Linux, Python ≥ 3.11) | Deep static analysis of test code |
 | Executive-readable output | Auto-deleting tests (humans decide; the tool recommends) |
@@ -68,7 +68,7 @@ flowchart TB
 
 ```
 src/testledger/
-├── cli.py                 Typer CLI: init · analyze · memo · pr-comment
+├── cli.py                 Typer CLI: init · analyze · memo · pr-comment · diff · dashboard
 ├── config.py              testledger.yml schema (pydantic) — rates, thresholds, sources
 ├── models.py              Domain model: TestRun, TestResult, ChurnRecord, FixCommit,
 │                          LedgerEntry, TestAccount, Ledger, Verdict
@@ -78,7 +78,8 @@ src/testledger/
 │   ├── allure.py          allure-results/ folder → TestRun (+ one per retry round)
 │   ├── gitlog.py          git log → churn per test file, fix commits on product code
 │   ├── github_actions.py  REST client: runs → artifacts → zip → TestRun (with run_attempt)
-│   └── jenkins.py         JSON API: builds → testReport → TestRun (same SHA = rerun)
+│   ├── jenkins.py         JSON API: builds → testReport → TestRun (same SHA = rerun)
+│   └── codeowners.py      CODEOWNERS parser (GitHub rules, last match wins) → owners per test file
 ├── ledger/
 │   └── engine.py          Books debits/credits per test, detects flakes, credits
 │                          regressions, assigns verdicts
@@ -195,11 +196,11 @@ flowchart TD
 
 ### 6.1 Flake detection (no framework changes needed)
 
-A flake is a **same-commit fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed.
+A flake is a **same-commit, same-job fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed. Runs carry a `job` (the GitHub artifact name, the Jenkins job, or the subfolder below a local run folder), so the entries of a CI matrix are separate executions: a test that fails on Windows and passes on Linux for one commit is a genuine failure, not a flake.
 
 ```mermaid
 flowchart LR
-  A[Group runs by commit_sha] --> B[Sort by attempt, then time]
+  A[Group runs by commit_sha and job] --> B[Sort by attempt, then time]
   B --> C[For each test: sequence of outcomes]
   C --> D{fail followed by pass<br/>within same SHA?}
   D -- yes --> E[flake += 1<br/>mark sha,test as flaky pair]
@@ -215,12 +216,17 @@ flowchart LR
   B -- no --> C[Genuine failure at time t]
   C --> D{Fix commit on product code<br/>with t ≤ t_fix ≤ t + fix_window_days?}
   D -- no --> Y[No credit]
-  D -- yes --> E[regressions_caught += 1<br/>credit regression_value_usd<br/>consume that fix commit for this test]
+  D -- yes --> G{Next first-attempt run of the test<br/>in the same job after t_fix passed?}
+  G -- no --> Z[Try the next fix in the window;<br/>this fix stays available to other tests]
+  G -- yes --> E[regressions_caught += 1<br/>consume that fix commit for this test]
+  E --> F[Each fix commit: regression_value_usd<br/>split evenly between the tests credited for it]
 ```
 
 Design choices:
 * **Only attempt-1 failures count.** A failure that only shows on a rerun is noise.
-* **A fix commit can be consumed once per test** so a single fix does not credit the same test repeatedly, but *can* credit several tests that all failed on it (they all provided signal).
+* **The test must recover after the fix.** Credit needs its next first-attempt execution in the same job, after the fix commit, to pass. A test that stays red through a fix did not catch what that fix repaired. Without this rule, a test that fails on every commit picks up a credit from every unrelated fix that lands while it is red, and ends up as an `asset`. A failure with no later run in the window earns nothing yet; the next analysis picks it up.
+* **A fix commit can be consumed once per test** so a single fix does not credit the same test repeatedly. It *can* credit several tests that all failed before it: each records the catch in `regressions_caught` and `credited_fixes`.
+* **A fix commit is worth `regression_value_usd` once in total.** One fix is one defect kept out of production, so its value is split evenly between the tests credited for it. One bad commit that breaks 40 tests, followed by one fix, books $2,000 in all ($50 per test), not $80,000. Portfolio, layer and suite "regressions caught" count distinct fix commits.
 * **Fix window** is `thresholds.fix_window_days` in `testledger.yml` (default 3 days, the typical fix lead time on a red main branch). Raise it for weekly release trains, lower it if fixes land within hours. It is printed in the memo's assumptions.
 * **Fix pattern** is `sources.fix_commit_pattern` in `testledger.yml`, a case-insensitive regex matched against the commit subject. The default is `\b(fix|fixes|fixed|bug|hotfix|regression|defect|patch)\b`, so conventional-commit `fix:` prefixes match naturally. Teams using incident-ticket prefixes can set e.g. `^INC-\d+`. An invalid regex is rejected when the config loads.
 
@@ -228,11 +234,11 @@ Design choices:
 
 | Kind | Side | Formula |
 |---|---|---|
-| `ci_compute` | debit | Σ duration (min) × `ci_minute_usd` |
-| `rerun_compute` | debit | executions on attempt > 1 × avg duration (min) × `ci_minute_usd` |
+| `ci_compute` | debit | Σ first-attempt duration (min) × `ci_minute_usd` |
+| `rerun_compute` | debit | Σ minutes of each rerun (attempt N > 1) ÷ tests that failed on attempt N − 1 of the same SHA × `ci_minute_usd`, charged to those tests; with no such failure, each test's own rerun time |
 | `triage_time` | debit | flakes × `triage_minutes_per_false_alarm` / 60 × `engineer_hourly_usd` |
 | `maintenance` | debit | (lines changed in test file ÷ tests sharing the file) × `maintenance_minutes_per_line` / 60 × `engineer_hourly_usd` |
-| `regression_caught` | credit | regressions_caught × `regression_value_usd` |
+| `regression_caught` | credit | Σ over the test's credited fix commits of `regression_value_usd` ÷ tests credited for that fix |
 | `risk_coverage` | credit | optional flat `risk_coverage_value_usd` for stable tests (default 0) |
 
 ### 6.4 Verdict decision tree
@@ -282,7 +288,7 @@ Rationale: high line coverage with low mutation score is the signature of an ass
 ```mermaid
 flowchart LR
   L[(Ledger)] --> S[summary: totals, ROI, verdict counts,<br/>annualised savings]
-  L --> BS[balance sheet: assets / liabilities,<br/>by layer, by suite]
+  L --> BS[balance sheet: assets / liabilities,<br/>by layer, by suite, by team]
   L --> IS[income statement: cost by kind vs value]
   L --> WO[write-offs: quarantine → retire → demote → fix]
   L --> AIL[ai liabilities]
@@ -346,7 +352,7 @@ sequenceDiagram
 | Change the cost model | `ledger/engine.py → build_ledger` books entries; add an `EntryKind` |
 | Change verdict rules | `ledger/engine.py → _assign_verdicts`; thresholds in `config.Thresholds` |
 | Re-skin the memo | `templates/memo.*.j2` |
-| Feed a dashboard | Consume `ledger.json` (stable schema: `summary`, `assumptions`, `accounts[].entries[]`) |
+| Feed a dashboard | `testledger dashboard OUT_DIR` writes a self-contained `dashboard.html`; or consume `ledger.json` directly (stable schema: `schema_version`, `summary`, `assumptions`, `accounts[].entries[]`). Example render: [docs/dashboard.png](dashboard.png) |
 
 ## 13. Security and privacy
 

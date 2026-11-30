@@ -2,6 +2,13 @@
 
 **Period:** last {{ s.window_days }} days · **Generated:** {{ s.generated_at }} · **Runs analysed:** {{ s.runs_analysed }} · **Tests on the books:** {{ s.tests }}
 
+{% if narrative %}
+> **In plain language — AI-generated summary (model: {{ narrative_model }}).** {{ narrative }}
+>
+> *This paragraph was written by an AI model from the figures in this memo. It only restates those figures; it is not an independent analysis.*
+
+{% endif %}
+
 ## 1. Bottom line
 
 | | USD |
@@ -37,6 +44,14 @@
 {% for layer, b in bs.by_layer.items() -%}
 | {{ layer }} | {{ b.tests }} | {{ "%.2f"|format(b.cost_usd) }} | {{ "%.2f"|format(b.value_usd) }} | {{ b.regressions }} |
 {% endfor %}
+{% if by_owner %}
+| By team | Tests | Cost | Value | Regressions |
+|---|---:|---:|---:|---:|
+{% for owner, b in by_owner.items() -%}
+| {{ owner }} | {{ b.tests }} | {{ "%.2f"|format(b.cost_usd) }} | {{ "%.2f"|format(b.value_usd) }} | {{ b.regressions }} |
+{% endfor %}
+*A test with several owners is counted in full in each owner's row, so the team rows can add up to more than the total.*
+{% endif %}
 
 ## 4. Top liabilities (act on these first)
 

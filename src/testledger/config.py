@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -74,6 +74,25 @@ class LayerRules(BaseModel):
     )
 
 
+class Narrative(BaseModel):
+    """Optional LLM-written memo paragraph. Used only with `analyze --narrative`."""
+
+    provider: Literal["ollama", "openai-compatible", "openai"] = Field(
+        default="ollama",
+        description="'ollama' or 'openai-compatible' (any OpenAI-compatible endpoint, same client) or 'openai'",
+    )
+    model: str = Field(default="llama3.1", description="Model name, echoed on the memo")
+    endpoint: str = Field(
+        default="http://localhost:11434/v1",
+        description="Base URL of the OpenAI-compatible endpoint (local provider)",
+    )
+    api_key_env: str = Field(
+        default="OPENAI_API_KEY", description="Env var holding the API key; never stored in files"
+    )
+    max_writeoffs: int = Field(default=10, description="Top write-off rows included in the prompt")
+    timeout_s: float = 60.0
+
+
 class Sources(BaseModel):
     junit_globs: list[str] = Field(
         default_factory=lambda: [
@@ -99,6 +118,11 @@ class Sources(BaseModel):
         default_factory=lambda: list(DEFAULT_TEST_PATH_PATTERNS),
         description="Regexes (case-insensitive, '/' separators) identifying test files; a path matching "
         "any one is a test. Drives maintenance churn and which files fix commits ignore",
+    )
+    codeowners: str | None = Field(
+        default="auto",
+        description="Path to a CODEOWNERS file (relative to git_repo), 'auto' to look in "
+        ".github/, the repo root and docs/ (GitHub's order), or null to disable team grouping",
     )
     github: dict[str, Any] | None = Field(
         default=None,
@@ -137,6 +161,7 @@ class Config(BaseModel):
     thresholds: Thresholds = Field(default_factory=Thresholds)
     layers: LayerRules = Field(default_factory=LayerRules)
     sources: Sources = Field(default_factory=Sources)
+    narrative: Narrative = Field(default_factory=Narrative)
     ai_generated_markers: list[str] = Field(
         default_factory=lambda: [
             "@ai-generated",

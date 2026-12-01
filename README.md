@@ -87,6 +87,7 @@ When you use the GitHub Actions or Jenkins ingesters this metadata comes from th
 | NUnit 3 XML | `sources.junit_globs` | `TestResult.xml`; NUnit 2 exports are rejected with an explicit error; NUnit has no source path, so `file` is approximated from the class namespace (`Shop.Tests` becomes `Shop/Tests.cs`) |
 | GitLab CI | `sources.gitlab` | finished pipelines' test reports (newest `max_pipelines`); same SHA + ref + job in a later `push`/`web`/`api`/`trigger` pipeline = rerun (merge-request and scheduled pipelines are separate); job retries inside one pipeline and child pipelines are not seen; supports self-hosted URLs |
 | Jenkins | `sources.jenkins` | build history + `testReport` JSON; same SHA in consecutive builds = rerun |
+| Azure DevOps Pipelines | `sources.azure_devops` | builds + test runs via REST API (`api-version=7.1`); a test run is keyed on its build, stage, phase and job, and a retried stage or job, or a later build of the same pipeline on the same SHA, = rerun. Azure gives no source path (only the assembly), so `file` is empty: path-based layer rules, churn and AI-test detection do not apply |
 | Mutation reports | `--mutation` | PIT XML, Stryker JSON, or `{file: score}` JSON |
 
 ## How it works (short version)
@@ -171,6 +172,7 @@ sources:
   git_repo: "."
   github: { repo: "acme/shop", workflow: "ci.yml", token_env: "GITHUB_TOKEN", max_runs: 200 }
   jenkins: { url: "https://ci.acme.com", job: "shop/main", user_env: "JENKINS_USER", token_env: "JENKINS_TOKEN" }
+  azure_devops: { org_url: "https://dev.azure.com/acme", project: "shop", definition: 12, token_env: "AZURE_DEVOPS_TOKEN" }
 ```
 
 ## Why this exists

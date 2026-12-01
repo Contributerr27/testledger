@@ -1,0 +1,93 @@
+{
+  "count": 4,
+  "value": [
+    {
+      "id": 5001,
+      "name": "Test run 1",
+      "startedDate": "2026-09-10T09:05:00Z",
+      "createdDate": "2026-09-10T09:04:00Z",
+      "state": "Completed",
+      "pipelineReference": {
+        "pipelineId": 12,
+        "stageReference": {
+          "stageName": "Test",
+          "attempt": 1
+        },
+        "phaseReference": {
+          "phaseName": "Unit",
+          "attempt": 1
+        },
+        "jobReference": {
+          "jobName": "Unit",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "id": 5002,
+      "name": "Test run 2",
+      "startedDate": "2026-09-10T09:20:00Z",
+      "createdDate": "2026-09-10T09:19:00Z",
+      "state": "Completed",
+      "pipelineReference": {
+        "pipelineId": 12,
+        "stageReference": {
+          "stageName": "Test",
+          "attempt": 1
+        },
+        "phaseReference": {
+          "phaseName": "Unit",
+          "attempt": 1
+        },
+        "jobReference": {
+          "jobName": "Unit",
+          "attempt": 2
+        }
+      }
+    },
+    {
+      "id": 5004,
+      "name": "Integration",
+      "state": "Completed",
+      "startedDate": "2026-09-10T09:10:00Z",
+      "createdDate": "2026-09-10T09:09:00Z",
+      "pipelineReference": {
+        "pipelineId": 12,
+        "stageReference": {
+          "stageName": "Test",
+          "attempt": 1
+        },
+        "phaseReference": {
+          "phaseName": "Integration",
+          "attempt": 1
+        },
+        "jobReference": {
+          "jobName": "Integration",
+          "attempt": 1
+        }
+      }
+    },
+    {
+      "id": 5005,
+      "name": "Unit again",
+      "state": "InProgress",
+      "startedDate": "2026-09-10T09:25:00Z",
+      "createdDate": "2026-09-10T09:24:00Z",
+      "pipelineReference": {
+        "pipelineId": 12,
+        "stageReference": {
+          "stageName": "Test",
+          "attempt": 1
+        },
+        "phaseReference": {
+          "phaseName": "Unit",
+          "attempt": 1
+        },
+        "jobReference": {
+          "jobName": "Unit",
+          "attempt": 3
+        }
+      }
+    }
+  ]
+}

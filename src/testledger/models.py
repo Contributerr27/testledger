@@ -1,7 +1,7 @@
 """Core domain model.
 
 The model is deliberately small and framework-agnostic. Every ingester
-(JUnit, Cucumber, Allure, GitHub Actions, GitLab CI, Jenkins, git) normalises its source into
+(JUnit, Cucumber, Allure, GitHub Actions, GitLab CI, Jenkins, Azure DevOps, git) normalises its source into
 ``TestRun`` / ``TestResult`` objects plus optional ``ChurnRecord`` entries.
 The ledger engine then books ``LedgerEntry`` rows against each ``TestAccount``.
 """
@@ -48,7 +48,7 @@ class TestResult(BaseModel):
 
 
 class TestRun(BaseModel):
-    """A single CI execution (one workflow run / GitLab pipeline / Jenkins build / local run)."""
+    """A single CI execution (one workflow run / GitLab pipeline / Jenkins build / Azure DevOps job / local run)."""
 
     run_id: str
     started_at: datetime
@@ -61,7 +61,8 @@ class TestRun(BaseModel):
         "jobs are separate executions, not reruns of each other",
     )
     source: str = Field(
-        default="junit", description="junit | cucumber | allure | github-actions | gitlab | jenkins"
+        default="junit",
+        description="junit | cucumber | allure | github-actions | gitlab | jenkins | azure-devops",
     )
     results: list[TestResult] = Field(default_factory=list)
 

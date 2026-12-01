@@ -20,7 +20,7 @@ Existing tools detect flaky tests or ask leaders to type guesses into an ROI cal
 | Goals | Non-goals (v1) |
 |---|---|
 | Framework-agnostic (JUnit, TestNG, Cucumber, pytest, Jest …) | Replacing a test-management system |
-| CI-agnostic (local folders, GitHub Actions, Jenkins) | Real-time dashboards (the static `testledger dashboard` page and the JSON output feed those) |
+| CI-agnostic (local folders, GitHub Actions, Jenkins, Azure DevOps) | Real-time dashboards (the static `testledger dashboard` page and the JSON output feed those) |
 | Zero changes to test code or pipelines | Precise accounting — the model is *comparative*, not an invoice |
 | Platform-independent (Windows/macOS/Linux, Python ≥ 3.11) | Deep static analysis of test code |
 | Executive-readable output | Auto-deleting tests (humans decide; the tool recommends) |
@@ -36,6 +36,7 @@ flowchart TB
     AL[Allure results]
     GH[GitHub Actions API]
     JK[Jenkins API]
+    AZ[Azure DevOps API]
     GIT[(git history)]
     SRC[Test source files]
     MUT[Mutation report<br/>PIT / Stryker / mutmut]
@@ -55,7 +56,7 @@ flowchart TB
     LJ[ledger.json]
     PR[PR comment / job summary]
   end
-  J & C & AL & GH & JK --> ING
+  J & C & AL & GH & JK & AZ --> ING
   GIT --> ING
   SRC & MUT --> AI
   ING --> ENG
@@ -79,7 +80,8 @@ src/testledger/
 │   ├── gitlog.py          git log → churn per test file, fix commits on product code
 │   ├── github_actions.py  REST client: runs → artifacts → zip → TestRun (with run_attempt)
 │   ├── jenkins.py         JSON API: builds → testReport → TestRun (same SHA = rerun)
-│   └── codeowners.py      CODEOWNERS parser (GitHub rules, last match wins) → owners per test file
+│   ├── codeowners.py      CODEOWNERS parser (GitHub rules, last match wins) → owners per test file
+│   └── azure_devops.py    REST API: builds → test runs → results; keyed on build/stage/job (retry = rerun)
 ├── ledger/
 │   └── engine.py          Books debits/credits per test, detects flakes, credits
 │                          regressions, assigns verdicts
@@ -173,7 +175,7 @@ flowchart TD
   LOC --> META{Folder name has<br/>date + sha + attempt?}
   META -- yes --> RUN1[TestRun with sha / attempt / date]
   META -- no --> RUN2[TestRun with mtime, no rerun detection]
-  CFG --> CI{sources.github /<br/>sources.jenkins set?}
+  CFG --> CI{sources.github /<br/>sources.jenkins /<br/>sources.azure_devops set?}
   CI -- yes --> API[Fetch run history + reports via API]
   CI -- no --> SKIP1[skip]
   CFG --> GITQ{git_repo set and<br/>git available?}
@@ -196,7 +198,7 @@ flowchart TD
 
 ### 6.1 Flake detection (no framework changes needed)
 
-A flake is a **same-commit, same-job fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, Jenkins "rebuild"); that rerun is the only ground truth that nothing changed. Runs carry a `job` (the GitHub artifact name, the Jenkins job, or the subfolder below a local run folder), so the entries of a CI matrix are separate executions: a test that fails on Windows and passes on Linux for one commit is a genuine failure, not a flake.
+A flake is a **same-commit, same-job fail → pass transition**. CI systems rerun the same SHA (GitHub `run_attempt`, Jenkins "rebuild", an Azure DevOps stage or job retry); that rerun is the only ground truth that nothing changed. Runs carry a `job` (the GitHub artifact name, the Jenkins job, the Azure DevOps stage/phase/job, or the subfolder below a local run folder), so the entries of a CI matrix are separate executions: a test that fails on Windows and passes on Linux for one commit is a genuine failure, not a flake.
 
 ```mermaid
 flowchart LR
